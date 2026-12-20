@@ -98,7 +98,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   void _addLog(String msg) {
     if (!mounted) return;
     setState(() {
-      _logs.insert(0, '[${TimeOfDay.now().format(context)}] $msg');
+      _logs.insert(0, '[${DateTime.now().toIso8601String().substring(11, 19)}] $msg');
       if (_logs.length > 80) _logs.removeLast();
     });
   }
