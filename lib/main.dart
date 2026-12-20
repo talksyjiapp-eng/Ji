@@ -533,7 +533,7 @@ class _JiHomeScreenState extends State<JiHomeScreen>
             '1) Open any app directly: {"action":"open_app","app":"WhatsApp","voice":"Boss, WhatsApp khol raha hoon"}\n'
             '2) Tap or Long-Press (duration 90 for tap, 900 for long-press): {"action":"gesture","points":[[x,y]],"duration":90,"voice":"Boss, button par tap kar raha hoon"}\n'
             '3) Smooth Swipe / Scroll / Curve: {"action":"gesture","points":[[540,1700],[540,500]],"duration":350,"voice":"Boss, neeche scroll kar raha hoon"}\n'
-            '4) Type text in focused box: {"action":"type","text":"hello","enter":true,"voice":"Boss, text type kar raha hoon"}\n'
+            '5) Universal Smart Type (supports clear_first & auto-paste fallback): {"action":"type","text":"hello","clear":false,"enter":true,"voice":"Boss, type kar raha hoon"}\n6) Multi-Stroke Drawing / Sketching (draw shapes/lines/signatures with multiple strokes): {"action":"draw_strokes","strokes":[[[200,800],[800,800]],[[500,500],[500,1100]]],"duration":300,"voice":"Boss, screen par draw kar raha hoon"}\n7) Two-Finger Pinch Zoom: {"action":"pinch","x":540,"y":1200,"zoomIn":true,"voice":"Boss, zoom kar raha hoon"}\n'
             '5) System button (back/home/recents): {"action":"system","key":"back","voice":"Boss, peeche ja raha hoon"}\n'
             '6) Tap 240-dot grid (1-240 for games/canvas/unlabeled icons): {"action":"dot","dot":125,"voice":"Boss, dot 125 par tap kar raha hoon"}\n7) Copy text to clipboard: {"action":"clipboard","text":"copied text","voice":"Boss, clipboard mein copy kar diya"}\n8) Wait 2 seconds: {"action":"wait","voice":"Boss, load hone ka intezar kar raha hoon"}\n9) Mission complete (stop loop): {"action":"done","voice":"Boss, kaam poora ho gaya hai"}';
 
@@ -633,7 +633,18 @@ class _JiHomeScreenState extends State<JiHomeScreen>
         } else if (action == 'type') {
           final String txt = actionJson['text'] ?? '';
           final bool enter = actionJson['enter'] ?? true;
-          await _channel.invokeMethod('inputText', {'text': txt, 'enter': enter});
+          await _channel.invokeMethod('smartType', {'text': txt, 'clear': actionJson['clear'] ?? false, 'enter': enter});
+        } else if (action == 'draw_strokes') {
+          await _channel.invokeMethod('drawStrokes', {
+            'strokes': actionJson['strokes'] ?? [],
+            'duration': (actionJson['duration'] as num?)?.toInt() ?? 300,
+          });
+        } else if (action == 'pinch') {
+          await _channel.invokeMethod('pinch', {
+            'x': actionJson['x'] ?? 540,
+            'y': actionJson['y'] ?? 1200,
+            'zoomIn': actionJson['zoomIn'] ?? true,
+          });
         } else if (action == 'system') {
           final String key = actionJson['key'] ?? 'back';
           await _channel.invokeMethod('systemAction', {'action': key});

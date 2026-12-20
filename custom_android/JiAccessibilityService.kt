@@ -283,4 +283,111 @@ class JiAccessibilityService : AccessibilityService() {
             false
         }
     }
+
+    // --- ADVANCED MULTI-STROKE DRAWING (Pen lift + multiple connected strokes) ---
+    fun executeMultiStrokeDrawing(
+        strokesList: List<List<Pair<Float, Float>>>,
+        strokeDurationMs: Long = 350L,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        if (strokesList.isEmpty()) { onComplete?.invoke(false); return }
+        val builder = GestureDescription.Builder()
+        var currentStartTime = 0L
+        val safeDur = strokeDurationMs.coerceIn(60L, 3000L)
+
+        for (pts in strokesList) {
+            if (pts.isEmpty()) continue
+            val path = Path()
+            path.moveTo(pts[0].first, pts[0].second)
+            if (pts.size == 1) {
+                path.lineTo(pts[0].first + 1.5f, pts[0].second + 1.5f)
+            } else {
+                for (i in 1 until pts.size) {
+                    val p = pts[i - 1]
+                    val c = pts[i]
+                    path.quadTo(p.first, p.second, (p.first + c.first) / 2f, (p.second + c.second) / 2f)
+                }
+                path.lineTo(pts.last().first, pts.last().second)
+            }
+            // Note: Android allows up to 20 strokes per GestureDescription
+            builder.addStroke(GestureDescription.StrokeDescription(path, currentStartTime, safeDur))
+            currentStartTime += safeDur + 60L
+        }
+
+        dispatchGesture(builder.build(), object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) { onComplete?.invoke(true) }
+            override fun onCancelled(g: GestureDescription?) { onComplete?.invoke(false) }
+        }, null)
+    }
+
+    // --- TWO-FINGER PINCH ZOOM IN / OUT ---
+    fun executePinchGesture(centerX: Float, centerY: Float, zoomIn: Boolean, onComplete: ((Boolean) -> Unit)? = null) {
+        val startOffset = if (zoomIn) 60f else 280f
+        val endOffset = if (zoomIn) 280f else 60f
+
+        val p1 = Path().apply {
+            moveTo(centerX - startOffset, centerY - startOffset)
+            lineTo(centerX - endOffset, centerY - endOffset)
+        }
+        val p2 = Path().apply {
+            moveTo(centerX + startOffset, centerY + startOffset)
+            lineTo(centerX + endOffset, centerY + endOffset)
+        }
+
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0L, 400L))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0L, 400L))
+            .build()
+
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) { onComplete?.invoke(true) }
+            override fun onCancelled(g: GestureDescription?) { onComplete?.invoke(false) }
+        }, null)
+    }
+
+    // --- 3-LAYER UNIVERSAL TYPING ENGINE (Works on standard, custom, and WebView boxes) ---
+    fun smartUniversalType(text: String, clearFirst: Boolean = false, pressEnter: Boolean = true): Boolean {
+        val root = rootInActiveWindow ?: return false
+        var target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (target == null) {
+            fun findEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.isEditable) return node
+                for (i in 0 until node.childCount) {
+                    val found = findEditable(node.getChild(i))
+                    if (found != null) return found
+                }
+                return null
+            }
+            target = findEditable(root)
+        }
+        if (target == null) return false
+
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+
+        if (clearFirst) {
+            val clearArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            }
+            target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
+        }
+
+        // Layer 1: Direct SET_TEXT
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        var success = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+
+        // Layer 2: Clipboard + ACTION_PASTE fallback (for WebViews & custom chat inputs)
+        if (!success) {
+            setClipboardText(text)
+            success = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
+
+        // Submit / Enter key
+        if (success && pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        return success
+    }
 }

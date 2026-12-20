@@ -149,6 +149,42 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
 
+                "drawStrokes" -> {
+                    if (service == null) result.error("NO_SERVICE", "Off", null)
+                    else {
+                        val rawStrokes = call.argument<List<List<List<num>>>>("strokes") ?: emptyList()
+                        val dur = (call.argument<num>("duration") ?: 300).toLong()
+                        val strokes = rawStrokes.map { stroke ->
+                            stroke.map { pt -> Pair(pt[0].toFloat(), pt[1].toFloat()) }
+                        }
+                        service.executeMultiStrokeDrawing(strokes, dur) { ok ->
+                            runOnUiThread { result.success(ok) }
+                        }
+                    }
+                }
+
+                "pinch" -> {
+                    if (service == null) result.error("NO_SERVICE", "Off", null)
+                    else {
+                        val cx = (call.argument<num>("x") ?: 540).toFloat()
+                        val cy = (call.argument<num>("y") ?: 1200).toFloat()
+                        val zoomIn = call.argument<Boolean>("zoomIn") ?: true
+                        service.executePinchGesture(cx, cy, zoomIn) { ok ->
+                            runOnUiThread { result.success(ok) }
+                        }
+                    }
+                }
+
+                "smartType" -> {
+                    if (service == null) result.error("NO_SERVICE", "Off", null)
+                    else {
+                        val txt = call.argument<String>("text") ?: ""
+                        val clear = call.argument<Boolean>("clear") ?: false
+                        val enter = call.argument<Boolean>("enter") ?: true
+                        result.success(service.smartUniversalType(txt, clear, enter))
+                    }
+                }
+
                 "stopTeaching" -> {
                     if (service == null) result.error("NO_SERVICE", "Service off", null)
                     else result.success(service.stopTeachingAndExportJson())
