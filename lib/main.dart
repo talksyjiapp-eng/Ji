@@ -43,18 +43,22 @@ class JiHomeScreen extends StatefulWidget {
 
 class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderStateMixin {
   static const MethodChannel _channel = MethodChannel('com.example.ji_agent/control');
+  static const String _defaultEndpoint = 'https://integrate.api.nvidia.com/v1/chat/completions';
+  static const String _defaultBridgeUrl = 'http://127.0.0.1:8765';
+  static const List<String> _models = <String>[
+    'meta/llama-3.3-70b-instruct',
+    'qwen/qwen2.5-72b-instruct',
+  ];
 
   final TextEditingController _goalController = TextEditingController();
   final TextEditingController _apiKeyController = TextEditingController();
-  final TextEditingController _bridgeUrlController = TextEditingController(text: 'http://127.0.0.1:8765');
-  final TextEditingController _baseUrlController = TextEditingController(
-    text: 'https://integrate.api.nvidia.com/v1/chat/completions',
-  );
+  final TextEditingController _bridgeUrlController = TextEditingController(text: _defaultBridgeUrl);
+  final TextEditingController _baseUrlController = TextEditingController(text: _defaultEndpoint);
   final FlutterTts _tts = FlutterTts();
   final SpeechToText _stt = SpeechToText();
   http.Client _httpClient = http.Client();
 
-  late AnimationController _animController;
+  late final AnimationController _animController;
   bool _serviceEnabled = false;
   bool _overlayEnabled = false;
   bool _sttReady = false;
@@ -65,8 +69,10 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   bool _callMode = false;
   int _stepCount = 0;
   int _stuckCount = 0;
+  int _maxSteps = 50;
+  String _authorityMode = 'AUTO';
   String _lastScreenSig = '';
-  String _statusLabel = 'IDLE — READY';
+  String _statusLabel = 'IDLE - READY';
   Offset _bubbleOffset = const Offset(0, 175);
 
   final List<String> _logs = <String>[];
@@ -102,11 +108,12 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
 
     final prefs = await SharedPreferences.getInstance();
     _apiKeyController.text = prefs.getString('nv_api_key') ?? '';
-    _bridgeUrlController.text = prefs.getString('bridge_url') ?? 'http://127.0.0.1:8765';
-    _baseUrlController.text =
-        prefs.getString('nv_base_url') ?? 'https://integrate.api.nvidia.com/v1/chat/completions';
+    _bridgeUrlController.text = prefs.getString('bridge_url') ?? _defaultBridgeUrl;
+    _baseUrlController.text = prefs.getString('nv_base_url') ?? _defaultEndpoint;
     _goalController.text = prefs.getString('saved_goal') ?? '';
     _stepCount = prefs.getInt('saved_step') ?? 0;
+    _maxSteps = prefs.getInt('max_steps') ?? 50;
+    _authorityMode = prefs.getString('authority_mode') ?? 'AUTO';
 
     await _refreshPermissions();
   }
@@ -126,25 +133,26 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
 
   void _addLog(String msg) {
     if (!mounted) return;
-    final ts = DateTime.now().toIso8601String().substring(11, 19);
+    final now = DateTime.now().toIso8601String();
+    final ts = now.length >= 19 ? now.substring(11, 19) : now;
     setState(() {
       _logs.insert(0, '[$ts] $msg');
-      if (_logs.length > 80) _logs.removeLast();
+      if (_logs.length > 100) _logs.removeLast();
     });
   }
 
   void _addChat(String role, String text) {
     if (!mounted || text.trim().isEmpty) return;
     setState(() {
-      _chatMessages.add({'role': role, 'text': text.trim()});
-      if (_chatMessages.length > 60) _chatMessages.removeAt(0);
+      _chatMessages.add(<String, String>{'role': role, 'text': text.trim()});
+      if (_chatMessages.length > 80) _chatMessages.removeAt(0);
     });
   }
 
   void _speakAsync(String text) {
     if (text.trim().isEmpty) return;
     unawaited(_tts.speak(text));
-    unawaited(_channel.invokeMethod('mascotSpeak', {'text': text}).catchError((_) => null));
+    unawaited(_channel.invokeMethod('mascotSpeak', <String, dynamic>{'text': text}).catchError((_) => null));
   }
 
   Future<void> _saveCheckpoint() async {
@@ -154,6 +162,8 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     await prefs.setString('nv_base_url', _baseUrlController.text.trim());
     await prefs.setString('saved_goal', _goalController.text.trim());
     await prefs.setInt('saved_step', _stepCount);
+    await prefs.setInt('max_steps', _maxSteps);
+    await prefs.setString('authority_mode', _authorityMode);
   }
 
   Future<void> _startVoiceListen({bool autoLoop = false}) async {
@@ -229,6 +239,34 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
         g.contains('scroll');
   }
 
+  bool _isRiskyAction(String action, String text) {
+    if (_authorityMode != 'GUIDED') return false;
+    final hay = '${action.toLowerCase()} ${text.toLowerCase()}';
+    const risky = <String>[
+      'delete',
+      'remove',
+      'pay',
+      'send',
+      'post',
+      'publish',
+      'rm -rf',
+      'reset --hard',
+    ];
+    return risky.any((k) => hay.contains(k));
+  }
+
+  double _scrollDepthFraction(String depth) {
+    switch (depth.toLowerCase()) {
+      case 'light':
+        return 0.25;
+      case 'deep':
+        return 0.85;
+      case 'medium':
+      default:
+        return 0.55;
+    }
+  }
+
   Future<void> _startAutonomousLoop() async {
     final goal = _goalController.text.trim();
     final apiKey = _apiKeyController.text.trim();
@@ -250,7 +288,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     }
 
     try {
-      await _channel.invokeMethod('startKeepAlive', {'status': 'Working: $goal'});
+      await _channel.invokeMethod('startKeepAlive', <String, dynamic>{'status': 'Working: $goal'});
       if (_overlayEnabled) {
         await _channel.invokeMethod('startMascot');
       }
@@ -266,27 +304,26 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     _speakAsync('Ji shuru ho gaya hai.');
 
     final targetPkg = _detectTargetPackage(goal);
-    if (targetPkg != null && _serviceEnabled) {
-      final launched = await _channel.invokeMethod<bool>('launchApp', {'package': targetPkg}) ?? false;
+    if (targetPkg != null && _serviceEnabled && _authorityMode == 'AUTO') {
+      final launched =
+          await _channel.invokeMethod<bool>('launchApp', <String, dynamic>{'package': targetPkg}) ?? false;
       _addLog('Auto-exit Ji -> launchApp($targetPkg): $launched');
       if (launched) {
-        await Future.delayed(const Duration(milliseconds: 2200));
+        await Future<void>.delayed(const Duration(milliseconds: 2200));
       }
     }
 
-    const models = <String>[
-      'meta/llama-3.3-70b-instruct',
-      'qwen/qwen2.5-72b-instruct',
-    ];
     int modelIdx = 0;
+    int loopSteps = 0;
     _stuckCount = 0;
     _lastScreenSig = '';
 
-    while (_isRunning) {
+    while (_isRunning && loopSteps < _maxSteps) {
+      loopSteps++;
       _stepCount++;
       await _saveCheckpoint();
       try {
-        await _channel.invokeMethod('startKeepAlive', {'status': 'Step $_stepCount: $goal'});
+        await _channel.invokeMethod('startKeepAlive', <String, dynamic>{'status': 'Step $_stepCount: $goal'});
       } catch (_) {}
 
       String screenJson = '{"package":"","elements":[]}';
@@ -303,7 +340,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
       } catch (_) {}
 
       final sig = '$activePkg:${screenJson.length}:${screenJson.hashCode}';
-      if (sig == _lastScreenSig && _stepCount > 1) {
+      if (sig == _lastScreenSig && loopSteps > 1) {
         _stuckCount++;
       } else {
         _stuckCount = 0;
@@ -320,44 +357,46 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
           : screenJson;
 
       final recoveryHint = _stuckCount >= 2
-          ? 'WARNING: Screen did not change for $_stuckCount steps. Try a different dot, swipe, back, or launch_app.'
+          ? 'WARNING: Screen did not change for $_stuckCount steps. Try a different dot, scroll depth, back, or launch_app.'
           : 'OK';
 
       const systemPrompt = '''You are Ji, an autonomous Android AI agent operating a 10x24 screen dot grid (dots 1..240).
 Respond ONLY with a valid compact JSON object (no markdown):
-{"thought":"short reason","action":"tap_dot|input_text|enter|swipe|back|home|launch_app|bridge_cmd|wait|done","dot":120,"text":"","direction":"up","package":"","speak":""}
+{"thought":"short reason","action":"tap_dot|input_text|enter|swipe|back|home|launch_app|bridge_cmd|wait|done","dot":120,"text":"","direction":"up","depth":"medium","package":"","speak":""}
 Rules:
 - Keep "thought" under 12 words.
 - If ScreenMode is HOST_SCREEN_HIDDEN_LEAVE_APP_NOW, DO NOT stay on Ji; use launch_app or home immediately.
 - Once inside the target external app, work only on that external app's elements until done.
 - To type into a search/text field: first tap_dot on the editable field, then on the next step use input_text, then enter.
+- Use "depth": "light" (list/item scan), "medium" (default feed), or "deep" (long page).
 - Use bridge_cmd with "text" holding a shell command if Termux bridge is active.
 - Keep working step by step until the goal is completely finished, then use action "done".''';
 
       final userPrompt =
-          'Goal: $goal\nStep: $_stepCount\nScreenMode: $screenMode\nStuckCount: $_stuckCount\nGuard: $recoveryHint\nScreenSnapshot: $safeScreenPayload';
+          'Goal: $goal\nStep: $_stepCount\nMode: $_authorityMode\nScreenMode: $screenMode\nStuckCount: $_stuckCount\nGuard: $recoveryHint\nScreenSnapshot: $safeScreenPayload';
       final recentHistory = _history.sublist(max(0, _history.length - 6));
 
       final messages = >[
-        {'role': 'system', 'content': systemPrompt},
+        <String, dynamic>{'role': 'system', 'content': systemPrompt},
         ...recentHistory,
-        {'role': 'user', 'content': userPrompt},
+        <String, dynamic>{'role': 'user', 'content': userPrompt},
       ];
 
       Map<String, dynamic> decision;
       try {
         final endpoint = _baseUrlController.text.trim().isEmpty
-            ? 'https://integrate.api.nvidia.com/v1/chat/completions'
+            ? _defaultEndpoint
             : _baseUrlController.text.trim();
+        final modelName = _models[modelIdx % _models.length];
         final resp = await _httpClient
             .post(
               Uri.parse(endpoint),
-              headers: {
+              headers: <String, String>{
                 'Authorization': 'Bearer $apiKey',
                 'Content-Type': 'application/json',
               },
-              body: jsonEncode({
-                'model': models[modelIdx % models.length],
+              body: jsonEncode(<String, dynamic>{
+                'model': modelName,
                 'messages': messages,
                 'temperature': 0.2,
                 'max_tokens': 700,
@@ -367,34 +406,39 @@ Rules:
 
         if (resp.statusCode == 200) {
           final data = jsonDecode(resp.body) as Map<String, dynamic>;
-          final raw = (data['choices'][0]['message']['content'] as String).trim();
+          final choices = data['choices'] as List<dynamic>;
+          final firstMsg = (choices.first as Map<String, dynamic>)['message'] as Map<String, dynamic>;
+          final raw = (firstMsg['content'] as String).trim();
           final stripped = raw.replaceAll('```json', '').replaceAll('```', '').trim();
           final sIdx = stripped.indexOf('{');
           final eIdx = stripped.lastIndexOf('}');
           final clean = (sIdx != -1 && eIdx > sIdx) ? stripped.substring(sIdx, eIdx + 1) : stripped;
           decision = jsonDecode(clean) as Map<String, dynamic>;
-          _history.add({'role': 'user', 'content': 'Step $_stepCount screen'});
-          _history.add({'role': 'assistant', 'content': clean});
+          _history.add(<String, dynamic>{'role': 'user', 'content': 'Step $_stepCount screen'});
+          _history.add(<String, dynamic>{'role': 'assistant', 'content': clean});
           if (_history.length > 16) {
             _history.removeRange(0, 2);
           }
-        } else if (resp.statusCode == 410 || resp.statusCode == 404 || resp.statusCode == 429 || resp.statusCode >= 500) {
+        } else if (resp.statusCode == 410 ||
+            resp.statusCode == 404 ||
+            resp.statusCode == 429 ||
+            resp.statusCode >= 500) {
           final snippet = resp.body.replaceAll('\n', ' ').trim();
           final shortMsg = snippet.length > 120 ? snippet.substring(0, 120) : snippet;
-          _addLog('API ${resp.statusCode} (${models[modelIdx % models.length]}): $shortMsg');
+          _addLog('API ${resp.statusCode} ($modelName): $shortMsg');
           modelIdx++;
-          await Future.delayed(Duration(seconds: resp.statusCode == 410 ? 3 : 10));
+          await Future<void>.delayed(Duration(seconds: resp.statusCode == 410 ? 3 : 10));
           continue;
         } else {
           final snippet = resp.body.replaceAll('\n', ' ').trim();
           final shortMsg = snippet.length > 120 ? snippet.substring(0, 120) : snippet;
           _addLog('API Error ${resp.statusCode}: $shortMsg');
-          await Future.delayed(const Duration(seconds: 8));
+          await Future<void>.delayed(const Duration(seconds: 8));
           continue;
         }
       } catch (e) {
         _addLog('Network/Parse retry: $e');
-        await Future.delayed(const Duration(seconds: 6));
+        await Future<void>.delayed(const Duration(seconds: 6));
         continue;
       }
 
@@ -403,10 +447,19 @@ Rules:
       final action = (decision['action'] ?? 'wait').toString();
       final thought = (decision['thought'] ?? '').toString();
       final speak = (decision['speak'] ?? '').toString();
+      final payloadText = (decision['text'] ?? '').toString();
+      final depth = (decision['depth'] ?? 'medium').toString();
+
       if (mounted) {
         setState(() => _statusLabel = 'STEP $_stepCount: ${action.toUpperCase()}');
       }
-      _addLog('Step $_stepCount [$action]: $thought');
+      _addLog('Step $_stepCount [$action/$depth]: $thought');
+
+      if (_isRiskyAction(action, payloadText)) {
+        _addLog('GUIDED guard paused risky action: $action');
+        _speakAsync('Risky action mila, confirm karein.');
+        break;
+      }
 
       if (speak.isNotEmpty) {
         _addChat('ji', speak);
@@ -416,57 +469,63 @@ Rules:
       }
 
       if (action == 'tap_dot') {
-        final dot = (decision['dot'] is num) ? (decision['dot'] as num).toInt() : 120;
+        final rawDot = decision['dot'];
+        final dot = (rawDot is num ? rawDot.toInt() : 120).clamp(1, 240);
         if (_overlayEnabled) {
-          await _channel.invokeMethod('mascotGlideAndTap', {'dot': dot, 'speak': speak});
+          await _channel.invokeMethod('mascotGlideAndTap', <String, dynamic>{'dot': dot, 'speak': speak});
         } else {
-          await _channel.invokeMethod('tapDot', {'dot': dot});
+          await _channel.invokeMethod('tapDot', <String, dynamic>{'dot': dot});
         }
       } else if (action == 'input_text') {
-        await _channel.invokeMethod('inputText', {'text': (decision['text'] ?? '').toString()});
+        await _channel.invokeMethod('inputText', <String, dynamic>{'text': payloadText});
       } else if (action == 'enter') {
         await _channel.invokeMethod('pressEnter');
       } else if (action == 'swipe') {
         final dir = (decision['direction'] ?? 'up').toString();
+        final ratio = _scrollDepthFraction(depth);
         if (_overlayEnabled) {
-          await _channel.invokeMethod('mascotGlideAndSwipe', {'direction': dir, 'speak': speak});
+          await _channel.invokeMethod('mascotGlideAndSwipe', <String, dynamic>{
+            'direction': dir,
+            'depthRatio': ratio,
+            'speak': speak,
+          });
         } else {
-          await _channel.invokeMethod('swipe', {'direction': dir});
+          await _channel.invokeMethod('swipe', <String, dynamic>{'direction': dir, 'depthRatio': ratio});
         }
       } else if (action == 'back' || action == 'home') {
-        await _channel.invokeMethod('globalAction', {'action': action});
+        await _channel.invokeMethod('globalAction', <String, dynamic>{'action': action});
       } else if (action == 'launch_app') {
         var pkg = (decision['package'] ?? '').toString().trim();
-        if (pkg.toLowerCase() == 'termux') pkg = 'com.termux';
-        if (pkg.toLowerCase() == 'instagram' || pkg.toLowerCase() == 'insta') pkg = 'com.instagram.android';
-        final ok = await _channel.invokeMethod<bool>('launchApp', {'package': pkg}) ?? false;
+        final mapped = _detectTargetPackage(pkg);
+        if (mapped != null) pkg = mapped;
+        final ok = await _channel.invokeMethod<bool>('launchApp', <String, dynamic>{'package': pkg}) ?? false;
         _addLog('launchApp($pkg) -> $ok');
       } else if (action == 'bridge_cmd') {
-        await _runBridgeCommand((decision['text'] ?? '').toString());
+        await _runBridgeCommand(payloadText);
       } else if (action == 'done') {
         _addLog('Goal completed at step $_stepCount!');
         if (speak.isEmpty) _speakAsync('Kaam poora ho gaya hai.');
         break;
       }
 
-      await Future.delayed(const Duration(milliseconds: 1500));
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
     }
 
     await _stopAutonomousLoop();
   }
 
   Future<void> _runBridgeCommand(String cmd) async {
-    if (cmd.isEmpty) return;
+    if (cmd.trim().isEmpty) return;
     try {
       final url = Uri.parse('${_bridgeUrlController.text.trim()}/run');
       final r = await _httpClient
           .post(
             url,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'cmd': cmd}),
+            headers: const <String, String>{'Content-Type': 'application/json'},
+            body: jsonEncode(<String, dynamic>{'cmd': cmd}),
           )
           .timeout(const Duration(seconds: 30));
-      final preview = r.body.runes.take(100).map((c) => String.fromCharCode(c)).join();
+      final preview = r.body.runes.take(120).map(String.fromCharCode).join();
       _addLog('Bridge [${r.statusCode}]: $preview');
       _addChat('ji', 'Bridge: $preview');
     } catch (e) {
@@ -490,98 +549,117 @@ Rules:
   }
 
   void _openConfigSheet() {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF0B0F1E),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 18,
-          right: 18,
-          top: 18,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'JI // NEURAL & PERMISSION CORE',
-                style: TextStyle(color: Color(0xFF00D4FF), fontWeight: FontWeight.bold, letterSpacing: 1.3),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _serviceEnabled ? const Color(0xFF00D4FF) : const Color(0xFFFF1E56),
-                  foregroundColor: _serviceEnabled ? Colors.black : Colors.white,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 18,
+            right: 18,
+            top: 18,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text(
+                  'JI // NEURAL & PERMISSION CORE',
+                  style: TextStyle(color: Color(0xFF00D4FF), fontWeight: FontWeight.bold, letterSpacing: 1.3),
                 ),
-                onPressed: () async {
-                  await _channel.invokeMethod('openAccessibilitySettings');
-                  await Future.delayed(const Duration(seconds: 2));
-                  await _refreshPermissions();
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-                icon: const Icon(Icons.accessibility_new),
-                label: Text(_serviceEnabled ? 'ACCESSIBILITY ACTIVE' : 'ENABLE JI ACCESSIBILITY SERVICE'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  await _channel.invokeMethod('requestOverlayPermission');
-                  await Future.delayed(const Duration(seconds: 2));
-                  await _refreshPermissions();
-                },
-                icon: const Icon(Icons.layers, color: Color(0xFF00D4FF)),
-                label: Text(_overlayEnabled ? 'OVERLAY PERMISSION ACTIVE' : 'ALLOW DISPLAY OVER OTHER APPS'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => _channel.invokeMethod('requestBatteryUnrestricted'),
-                icon: const Icon(Icons.battery_charging_full, color: Color(0xFF00D4FF)),
-                label: const Text('DISABLE BATTERY OPTIMIZATION'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _apiKeyController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Nvidia NIM API Key (nvapi-...)',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _serviceEnabled ? const Color(0xFF00D4FF) : const Color(0xFFFF1E56),
+                    foregroundColor: _serviceEnabled ? Colors.black : Colors.white,
+                  ),
+                  onPressed: () async {
+                    await _channel.invokeMethod('openAccessibilitySettings');
+                    await Future<void>.delayed(const Duration(seconds: 2));
+                    await _refreshPermissions();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  icon: const Icon(Icons.accessibility_new),
+                  label: Text(_serviceEnabled ? 'ACCESSIBILITY ACTIVE' : 'ENABLE JI ACCESSIBILITY SERVICE'),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _baseUrlController,
-                decoration: const InputDecoration(
-                  labelText: 'Chat Completions Endpoint',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await _channel.invokeMethod('requestOverlayPermission');
+                    await Future<void>.delayed(const Duration(seconds: 2));
+                    await _refreshPermissions();
+                  },
+                  icon: const Icon(Icons.layers, color: Color(0xFF00D4FF)),
+                  label: Text(_overlayEnabled ? 'OVERLAY PERMISSION ACTIVE' : 'ALLOW DISPLAY OVER OTHER APPS'),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _bridgeUrlController,
-                decoration: const InputDecoration(
-                  labelText: 'Local Termux Bridge URL',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => _channel.invokeMethod('requestBatteryUnrestricted'),
+                  icon: const Icon(Icons.battery_charging_full, color: Color(0xFF00D4FF)),
+                  label: const Text('DISABLE BATTERY OPTIMIZATION'),
                 ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF00D4FF),
-                  foregroundColor: Colors.black,
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _authorityMode,
+                  decoration: const InputDecoration(
+                    labelText: 'Control Authority Mode',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const <DropdownMenuItem<String>>[
+                    DropdownMenuItem(value: 'AUTO', child: Text('AUTO (Full Control)')),
+                    DropdownMenuItem(value: 'GUIDED', child: Text('GUIDED (Confirm Risky Actions)')),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() => _authorityMode = v);
+                    setModalState(() {});
+                  },
                 ),
-                onPressed: () async {
-                  await _saveCheckpoint();
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-                child: const Text('SAVE SETTINGS', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _apiKeyController,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Nvidia NIM API Key (nvapi-...)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _baseUrlController,
+                  decoration: const InputDecoration(
+                    labelText: 'Chat Completions Endpoint',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _bridgeUrlController,
+                  decoration: const InputDecoration(
+                    labelText: 'Local Termux Bridge URL',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00D4FF),
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () async {
+                    await _saveCheckpoint();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('SAVE SETTINGS', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -589,7 +667,7 @@ Rules:
   }
 
   void _openJiChatSheet() {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF090D1C),
@@ -607,7 +685,7 @@ Rules:
           child: SizedBox(
             height: MediaQuery.of(ctx).size.height * 0.62,
             child: Column(
-              children: [
+              children: <Widget>[
                 Container(
                   width: 44,
                   height: 4,
@@ -619,7 +697,7 @@ Rules:
                 const SizedBox(height: 10),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
+                  children: <Widget>[
                     const Text(
                       'Ji Chat & Task Command',
                       style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF00D4FF)),
@@ -666,7 +744,7 @@ Rules:
                 ),
                 const SizedBox(height: 8),
                 Row(
-                  children: [
+                  children: <Widget>[
                     Expanded(
                       child: TextField(
                         controller: _goalController,
@@ -710,6 +788,8 @@ Rules:
     _bridgeUrlController.dispose();
     _baseUrlController.dispose();
     _httpClient.close();
+    unawaited(_tts.stop());
+    unawaited(_stt.stop());
     super.dispose();
   }
 
@@ -718,7 +798,7 @@ Rules:
     final screenW = MediaQuery.of(context).size.width;
     return Scaffold(
       body: Stack(
-        children: [
+        children: <Widget>[
           Positioned.fill(
             child: AnimatedBuilder(
               animation: _animController,
@@ -731,20 +811,28 @@ Rules:
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
               child: Column(
-                children: [
+                children: <Widget>[
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
                       color: const Color(0xFF0A0E1D).withValues(alpha: 0.78),
                       borderRadius: BorderRadius.circular(28),
                       border: Border.all(color: const Color(0xFF00D4FF).withValues(alpha: 0.45), width: 1.2),
-                      boxShadow: [
-                        BoxShadow(color: const Color(0xFFFF1E56).withValues(alpha: 0.25), blurRadius: 18, offset: const Offset(-6, 0)),
-                        BoxShadow(color: const Color(0xFF00D4FF).withValues(alpha: 0.25), blurRadius: 18, offset: const Offset(6, 0)),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: const Color(0xFFFF1E56).withValues(alpha: 0.25),
+                          blurRadius: 18,
+                          offset: const Offset(-6, 0),
+                        ),
+                        BoxShadow(
+                          color: const Color(0xFF00D4FF).withValues(alpha: 0.25),
+                          blurRadius: 18,
+                          offset: const Offset(6, 0),
+                        ),
                       ],
                     ),
                     child: Row(
-                      children: [
+                      children: <Widget>[
                         IconButton(
                           icon: Icon(
                             Icons.grid_on,
@@ -775,8 +863,10 @@ Rules:
                             height: 48,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: const LinearGradient(colors: [Color(0xFFFF1E56), Color(0xFF00D4FF)]),
-                              boxShadow: [BoxShadow(color: const Color(0xFF00D4FF).withValues(alpha: 0.5), blurRadius: 12)],
+                              gradient: const LinearGradient(colors: <Color>[Color(0xFFFF1E56), Color(0xFF00D4FF)]),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(color: const Color(0xFF00D4FF).withValues(alpha: 0.5), blurRadius: 12),
+                              ],
                             ),
                             child: Center(
                               child: Container(
@@ -784,7 +874,10 @@ Rules:
                                 height: 42,
                                 decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF090D1C)),
                                 alignment: Alignment.center,
-                                child: const Text('Ji', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF00D4FF))),
+                                child: const Text(
+                                  'Ji',
+                                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF00D4FF)),
+                                ),
                               ),
                             ),
                           ),
@@ -795,15 +888,15 @@ Rules:
                   const SizedBox(height: 10),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
+                    children: <Widget>[
                       Expanded(
                         child: Text(
-                          _statusLabel,
+                          '$_statusLabel · $_authorityMode',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            letterSpacing: 1.1,
+                            letterSpacing: 1.0,
                             color: _isRunning ? const Color(0xFFFF1E56) : const Color(0xFF00D4FF),
                           ),
                         ),
@@ -818,7 +911,10 @@ Rules:
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: const Color(0xFFFF1E56)),
                             ),
-                            child: const Text('PERMISSIONS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+                            child: const Text(
+                              'PERMISSIONS',
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
                           ),
                         ),
                     ],
@@ -834,9 +930,9 @@ Rules:
                         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                       ),
                       child: Column(
-                        children: [
+                        children: <Widget>[
                           Row(
-                            children: [
+                            children: <Widget>[
                               Expanded(
                                 child: TextField(
                                   controller: _goalController,
@@ -846,9 +942,16 @@ Rules:
                                     isDense: true,
                                     filled: true,
                                     fillColor: const Color(0xFF0D1326).withValues(alpha: 0.85),
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide.none,
+                                    ),
                                     suffixIcon: IconButton(
-                                      icon: Icon(_isListening ? Icons.mic : Icons.mic_none, color: const Color(0xFFFF1E56), size: 20),
+                                      icon: Icon(
+                                        _isListening ? Icons.mic : Icons.mic_none,
+                                        color: const Color(0xFFFF1E56),
+                                        size: 20,
+                                      ),
                                       onPressed: () => unawaited(_startVoiceListen(autoLoop: false)),
                                     ),
                                   ),
@@ -856,20 +959,26 @@ Rules:
                               ),
                               const SizedBox(width: 8),
                               GestureDetector(
-                                onTap: _isRunning ? () => unawaited(_stopAutonomousLoop()) : () => unawaited(_startAutonomousLoop()),
+                                onTap: _isRunning
+                                    ? () => unawaited(_stopAutonomousLoop())
+                                    : () => unawaited(_startAutonomousLoop()),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                                   decoration: BoxDecoration(
                                     borderRadius: BorderRadius.circular(16),
                                     gradient: LinearGradient(
                                       colors: _isRunning
-                                          ? [const Color(0xFFFF1E56), const Color(0xFFB0003A)]
-                                          : [const Color(0xFF00D4FF), const Color(0xFF0077FF)],
+                                          ? const <Color>[Color(0xFFFF1E56), Color(0xFFB0003A)]
+                                          : const <Color>[Color(0xFF00D4FF), Color(0xFF0077FF)],
                                     ),
                                   ),
                                   child: Text(
                                     _isRunning ? 'STOP' : 'RUN',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: _isRunning ? Colors.white : Colors.black),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                      color: _isRunning ? Colors.white : Colors.black,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -878,12 +987,24 @@ Rules:
                           const SizedBox(height: 8),
                           Expanded(
                             child: _logs.isEmpty
-                                ? const Center(child: Text('Ji ready hai. Niche Ji Chat ya Call dabayein.', style: TextStyle(color: Colors.white38, fontSize: 12)))
+                                ? const Center(
+                                    child: Text(
+                                      'Ji ready hai. Niche Ji Chat ya Call dabayein.',
+                                      style: TextStyle(color: Colors.white38, fontSize: 12),
+                                    ),
+                                  )
                                 : ListView.builder(
                                     itemCount: _logs.length,
                                     itemBuilder: (_, i) => Padding(
                                       padding: const EdgeInsets.symmetric(vertical: 2),
-                                      child: Text(_logs[i], style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: Colors.white70)),
+                                      child: Text(
+                                        _logs[i],
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontFamily: 'monospace',
+                                          color: Colors.white70,
+                                        ),
+                                      ),
                                     ),
                                   ),
                           ),
@@ -898,21 +1019,29 @@ Rules:
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(32),
                       gradient: LinearGradient(
-                        colors: [
+                        colors: <Color>[
                           const Color(0xFFFF1E56).withValues(alpha: 0.28),
                           const Color(0xFF0B1022).withValues(alpha: 0.88),
                           const Color(0xFF00D4FF).withValues(alpha: 0.28),
                         ],
                       ),
                       border: Border.all(color: const Color(0xFF00D4FF).withValues(alpha: 0.5), width: 1.2),
-                      boxShadow: [
-                        BoxShadow(color: const Color(0xFFFF1E56).withValues(alpha: 0.28), blurRadius: 16, offset: const Offset(-8, 2)),
-                        BoxShadow(color: const Color(0xFF00D4FF).withValues(alpha: 0.28), blurRadius: 16, offset: const Offset(8, 2)),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: const Color(0xFFFF1E56).withValues(alpha: 0.28),
+                          blurRadius: 16,
+                          offset: const Offset(-8, 2),
+                        ),
+                        BoxShadow(
+                          color: const Color(0xFF00D4FF).withValues(alpha: 0.28),
+                          blurRadius: 16,
+                          offset: const Offset(8, 2),
+                        ),
                       ],
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
+                      children: <Widget>[
                         GestureDetector(
                           onTap: _openConfigSheet,
                           child: Container(
@@ -922,7 +1051,9 @@ Rules:
                               shape: BoxShape.circle,
                               color: const Color(0xFF130B1C),
                               border: Border.all(color: const Color(0xFFFF1E56), width: 1.5),
-                              boxShadow: [BoxShadow(color: const Color(0xFFFF1E56).withValues(alpha: 0.45), blurRadius: 10)],
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(color: const Color(0xFFFF1E56).withValues(alpha: 0.45), blurRadius: 10),
+                              ],
                             ),
                             child: const Icon(Icons.add, color: Colors.white, size: 24),
                           ),
@@ -931,10 +1062,20 @@ Rules:
                           onTap: _openJiChatSheet,
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
-                            children: [
+                            children: <Widget>[
                               ShaderMask(
-                                shaderCallback: (bounds) => const LinearGradient(colors: [Color(0xFF00D4FF), Colors.white]).createShader(bounds),
-                                child: const Text('Ji', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic, color: Colors.white)),
+                                shaderCallback: (bounds) => const LinearGradient(
+                                  colors: <Color>[Color(0xFF00D4FF), Colors.white],
+                                ).createShader(bounds),
+                                child: const Text(
+                                  'Ji',
+                                  style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w900,
+                                    fontStyle: FontStyle.italic,
+                                    color: Colors.white,
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 6),
                               const Text('Chat', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: Colors.white)),
@@ -949,10 +1090,14 @@ Rules:
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: _callMode ? const Color(0xFFFF1E56) : const Color(0xFF0A1726),
-                              border: Border.all(color: _callMode ? Colors.white : const Color(0xFF00D4FF), width: 1.5),
-                              boxShadow: [
+                              border: Border.all(
+                                color: _callMode ? Colors.white : const Color(0xFF00D4FF),
+                                width: 1.5,
+                              ),
+                              boxShadow: <BoxShadow>[
                                 BoxShadow(
-                                  color: (_callMode ? const Color(0xFFFF1E56) : const Color(0xFF00D4FF)).withValues(alpha: 0.55),
+                                  color: (_callMode ? const Color(0xFFFF1E56) : const Color(0xFF00D4FF))
+                                      .withValues(alpha: 0.55),
                                   blurRadius: 12,
                                 ),
                               ],
@@ -983,8 +1128,10 @@ Rules:
                 height: 54,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: const LinearGradient(colors: [Color(0xFFFF1E56), Color(0xFF00D4FF)]),
-                  boxShadow: [BoxShadow(color: const Color(0xFFFF1E56).withValues(alpha: 0.45), blurRadius: 14)],
+                  gradient: const LinearGradient(colors: <Color>[Color(0xFFFF1E56), Color(0xFF00D4FF)]),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(color: const Color(0xFFFF1E56).withValues(alpha: 0.45), blurRadius: 14),
+                  ],
                 ),
                 padding: const EdgeInsets.all(2.5),
                 child: Container(
@@ -999,8 +1146,7 @@ Rules:
               ),
             ),
           ),
-          if (_showGridOverlay)
-            IgnorePointer(child: CustomPaint(size: Size.infinite, painter: DotGridPainter())),
+          if (_showGridOverlay) IgnorePointer(child: CustomPaint(size: Size.infinite, painter: DotGridPainter())),
         ],
       ),
     );
@@ -1009,31 +1155,56 @@ Rules:
 
 class NeonSmokeBackdropPainter extends CustomPainter {
   final double progress;
-  NeonSmokeBackdropPainter({required this.progress});
+  const NeonSmokeBackdropPainter({required this.progress});
 
   @override
   void paint(Canvas canvas, Size size) {
     final t = progress * 2 * pi;
-    final puffs = [
-      (Offset(size.width * 0.12 + sin(t) * 24, size.height * 0.25 + cos(t * 0.8) * 18), size.width * 0.42, const Color(0xFFFF1E56), 0.16),
-      (Offset(size.width * 0.22 + cos(t * 1.2) * 28, size.height * 0.68 + sin(t) * 22), size.width * 0.48, const Color(0xFFFF1E56), 0.13),
-      (Offset(size.width * 0.88 + cos(t) * 24, size.height * 0.30 + sin(t * 0.9) * 20), size.width * 0.44, const Color(0xFF00D4FF), 0.16),
-      (Offset(size.width * 0.78 + sin(t * 1.1) * 26, size.height * 0.72 + cos(t) * 24), size.width * 0.46, const Color(0xFF00D4FF), 0.14),
-      (Offset(size.width * 0.50 + sin(t * 2) * 18, size.height * 0.14 + cos(t) * 10), size.width * 0.36, const Color(0xFF7B2CBF), 0.12),
+    final puffs = <(Offset, double, Color, double)>[
+      (
+        Offset(size.width * 0.12 + sin(t) * 24, size.height * 0.25 + cos(t * 0.8) * 18),
+        size.width * 0.42,
+        const Color(0xFFFF1E56),
+        0.16,
+      ),
+      (
+        Offset(size.width * 0.22 + cos(t * 1.2) * 28, size.height * 0.68 + sin(t) * 22),
+        size.width * 0.48,
+        const Color(0xFFFF1E56),
+        0.13,
+      ),
+      (
+        Offset(size.width * 0.88 + cos(t) * 24, size.height * 0.30 + sin(t * 0.9) * 20),
+        size.width * 0.44,
+        const Color(0xFF00D4FF),
+        0.16,
+      ),
+      (
+        Offset(size.width * 0.78 + sin(t * 1.1) * 26, size.height * 0.72 + cos(t) * 24),
+        size.width * 0.46,
+        const Color(0xFF00D4FF),
+        0.14,
+      ),
+      (
+        Offset(size.width * 0.50 + sin(t * 2) * 18, size.height * 0.14 + cos(t) * 10),
+        size.width * 0.36,
+        const Color(0xFF7B2CBF),
+        0.12,
+      ),
     ];
 
     for (final (center, radius, color, alpha) in puffs) {
       final paint = Paint()
         ..shader = RadialGradient(
-          colors: [color.withValues(alpha: alpha), color.withValues(alpha: alpha * 0.35), Colors.transparent],
-          stops: const [0.0, 0.55, 1.0],
+          colors: <Color>[color.withValues(alpha: alpha), color.withValues(alpha: alpha * 0.35), Colors.transparent],
+          stops: const <double>[0.0, 0.55, 1.0],
         ).createShader(Rect.fromCircle(center: center, radius: radius));
       canvas.drawCircle(center, radius, paint);
     }
   }
 
   @override
-  bool shouldRepaint(covariant NeonSmokeBackdropPainter oldDelegate) => true;
+  bool shouldRepaint(covariant NeonSmokeBackdropPainter oldDelegate) => oldDelegate.progress != progress;
 }
 
 class JiHeaderFaceWavePainter extends CustomPainter {
@@ -1041,7 +1212,11 @@ class JiHeaderFaceWavePainter extends CustomPainter {
   final bool isRunning;
   final bool isActiveAudio;
 
-  JiHeaderFaceWavePainter({required this.progress, required this.isRunning, required this.isActiveAudio});
+  const JiHeaderFaceWavePainter({
+    required this.progress,
+    required this.isRunning,
+    required this.isActiveAudio,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1056,7 +1231,7 @@ class JiHeaderFaceWavePainter extends CustomPainter {
       final c = i.isEven ? const Color(0xFFFF1E56) : const Color(0xFF00D4FF);
       final smokePaint = Paint()
         ..shader = RadialGradient(
-          colors: [c.withValues(alpha: 0.24 * (1.0 - phase * 0.5)), Colors.transparent],
+          colors: <Color>[c.withValues(alpha: 0.24 * (1.0 - phase * 0.5)), Colors.transparent],
         ).createShader(Rect.fromCircle(center: Offset(sx, sy), radius: 22 + phase * 12));
       canvas.drawCircle(Offset(sx, sy), 22 + phase * 12, smokePaint);
     }
@@ -1091,7 +1266,7 @@ class JiHeaderFaceWavePainter extends CustomPainter {
     final mouthPaint = Paint()
       ..style = isActiveAudio ? PaintingStyle.fill : PaintingStyle.stroke
       ..strokeWidth = 2.5
-      ..shader = const LinearGradient(colors: [Color(0xFFFF1E56), Color(0xFF00D4FF)]).createShader(mouthRect);
+      ..shader = const LinearGradient(colors: <Color>[Color(0xFFFF1E56), Color(0xFF00D4FF)]).createShader(mouthRect);
     if (isActiveAudio) {
       canvas.drawOval(Rect.fromCenter(center: Offset(cx, cy + 6), width: 16, height: mouthOpen), mouthPaint);
     } else {
@@ -1120,13 +1295,16 @@ class JiHeaderFaceWavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant JiHeaderFaceWavePainter oldDelegate) => true;
+  bool shouldRepaint(covariant JiHeaderFaceWavePainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.isRunning != isRunning ||
+      oldDelegate.isActiveAudio != isActiveAudio;
 }
 
 class MiniBubbleFacePainter extends CustomPainter {
   final double progress;
   final bool isRunning;
-  MiniBubbleFacePainter({required this.progress, required this.isRunning});
+  const MiniBubbleFacePainter({required this.progress, required this.isRunning});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1150,11 +1328,18 @@ class MiniBubbleFacePainter extends CustomPainter {
       ..color = const Color(0xFFFF2A6D)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2;
-    canvas.drawArc(Rect.fromCenter(center: Offset(cx, cy + 6), width: 15, height: 9), 0.1 * pi, 0.8 * pi, false, smile);
+    canvas.drawArc(
+      Rect.fromCenter(center: Offset(cx, cy + 6), width: 15, height: 9),
+      0.1 * pi,
+      0.8 * pi,
+      false,
+      smile,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant MiniBubbleFacePainter oldDelegate) => true;
+  bool shouldRepaint(covariant MiniBubbleFacePainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.isRunning != isRunning;
 }
 
 class DotGridPainter extends CustomPainter {
