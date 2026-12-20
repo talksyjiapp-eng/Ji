@@ -35,39 +35,11 @@ jobs:
           cp -f custom_android/accessibility_service_config.xml android/app/src/main/res/xml/
           cp -f custom_android/strings.xml android/app/src/main/res/values/
           cp -f custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          if [ -f "android/app/build.gradle.kts" ]; then
-            sed -i 's/compileSdk = .*/compileSdk = 36/g' android/app/build.gradle.kts
-            sed -i 's/minSdk = .*/minSdk = 24/g' android/app/build.gradle.kts
-            sed -i 's/targetSdk = .*/targetSdk = 36/g' android/app/build.gradle.kts
-          elif [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdkVersion .*/compileSdkVersion 36/g' android/app/build.gradle
-            sed -i 's/minSdkVersion .*/minSdkVersion 24/g' android/app/build.gradle
-            sed -i 's/targetSdkVersion .*/targetSdkVersion 36/g' android/app/build.gradle
-          fi
-          if [ -f "android/build.gradle.kts" ]; then
-            echo "" >> android/build.gradle.kts
-          elif [ -f "android/build.gradle" ]; then
-            echo "" >> android/build.gradle
-            echo "subprojects { plugins.withId(\"com.android.library\") { android { compileSdkVersion 36 } } }" >> android/build.gradle
-          fi
+          python3 -c 'import os, re; p="android/app/build.gradle.kts"; txt=open(p).read(); txt=re.sub(r"\bcompileSdk\s*=\s*[^\n]+","compileSdk = 36",txt); txt=re.sub(r"\bminSdk\s*=\s*[^\n]+","minSdk = 24",txt); txt=re.sub(r"\btargetSdk\s*=\s*[^\n]+","targetSdk = 36",txt); open(p,"w").write(txt)'
       - run: flutter pub get
-      - name: Patch Pub-Cache Plugins & Gradle Evaluation Order
+      - name: Patch Pub-Cache Plugins compileSdk 36
         run: |
-          python3 -c '
-          import glob, os, re
-          for p in glob.glob(os.path.expanduser("~/.pub-cache/hosted/pub.dev/*/android/build.gradle*")):
-              txt = open(p, encoding="utf-8").read()
-              if "android {" in txt:
-                  txt = re.sub(r"compileSdkVersion\s+\S+", "compileSdk = 36", txt)
-                  if "compileSdk" not in txt:
-                      txt = txt.replace("android {", "android {\n    compileSdk = 36", 1)
-                  open(p, "w", encoding="utf-8").write(txt)
-          if os.path.exists("android/build.gradle.kts"):
-              g = open("android/build.gradle.kts", encoding="utf-8").read()
-              hook = "allprojects {\n    plugins.withId(\"com.android.library\") {\n        extensions.configure<com.android.build.api.dsl.LibraryExtension>(\"android\") { compileSdk = 36 }\n    }\n}\n"
-              g = hook + g
-              open("android/build.gradle.kts", "w", encoding="utf-8").write(g)
-          '
+          python3 -c 'import glob, os, re; [open(p,"w").write(re.sub(r"\bcompileSdkVersion\s+\S+","compileSdk = 36",open(p).read()).replace("android {","android {\n    compileSdk = 36",1) if "compileSdk" not in re.sub(r"\bcompileSdkVersion\s+\S+","compileSdk = 36",open(p).read()) else re.sub(r"\bcompileSdkVersion\s+\S+","compileSdk = 36",open(p).read())) for p in glob.glob(os.path.expanduser("~/.pub-cache/hosted/pub.dev/*/android/build.gradle*")) if "android {" in open(p).read()]'
       - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --release --no-shrink
       - uses: actions/upload-artifact@v4
