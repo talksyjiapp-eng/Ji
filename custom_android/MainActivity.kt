@@ -118,6 +118,25 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "tapDot" -> {
+                    if (service == null) result.error("NO_SERVICE", "Off", null)
+                    else {
+                        val dot = (call.argument<num>("dot") ?: 120).toInt()
+                        val pt = service.dotToCoordinates(dot)
+                        service.executePathGesture(listOf(pt), 90) { ok ->
+                            runOnUiThread { result.success(ok) }
+                        }
+                    }
+                }
+
+                "setClipboard" -> {
+                    if (service == null) result.error("NO_SERVICE", "Off", null)
+                    else {
+                        val txt = call.argument<String>("text") ?: ""
+                        result.success(service.setClipboardText(txt))
+                    }
+                }
+
                 "stopTeaching" -> {
                     if (service == null) result.error("NO_SERVICE", "Service off", null)
                     else result.success(service.stopTeachingAndExportJson())

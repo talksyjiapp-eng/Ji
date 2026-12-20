@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +47,8 @@ class _JiHomeScreenState extends State<JiHomeScreen>
   final TextEditingController _chatController = TextEditingController();
   final TextEditingController _apiKeyController = TextEditingController();
   final FlutterTts _tts = FlutterTts();
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _isListening = false;
 
   String _nvidiaApiKey = '';
   String _selectedModel = 'meta/llama-3.3-70b-instruct';
@@ -112,6 +115,45 @@ class _JiHomeScreenState extends State<JiHomeScreen>
     _tts.setCancelHandler(() {
       if (mounted) setState(() => _isSpeaking = false);
     });
+  }
+
+  Future<void> _toggleMic() async {
+    if (_isListening) {
+      await _speech.stop();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    final ok = await _speech.initialize(
+      onStatus: (s) {
+        if ((s == 'done' || s == 'notListening') && mounted) {
+          setState(() => _isListening = false);
+        }
+      },
+      onError: (_) {
+        if (mounted) setState(() => _isListening = false);
+      },
+    );
+    if (!ok) {
+      await _speakBoss('Boss, mic permission allow kijiye.');
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _isListening = true;
+        _currentStatusBanner = 'Sun raha hoon Boss... boliye';
+      });
+    }
+    await _speech.listen(
+      localeId: 'hi_IN',
+      onResult: (r) {
+        if (mounted) setState(() => _chatController.text = r.recognizedWords);
+        if (r.finalResult && r.recognizedWords.trim().isNotEmpty) {
+          if (mounted) setState(() => _isListening = false);
+          _startContinuousLoop(r.recognizedWords.trim());
+          _chatController.clear();
+        }
+      },
+    );
   }
 
   Future<void> _speakBoss(String text) async {
@@ -389,7 +431,7 @@ class _JiHomeScreenState extends State<JiHomeScreen>
             '3) Smooth Swipe / Scroll / Curve: {"action":"gesture","points":[[540,1700],[540,500]],"duration":350,"voice":"Boss, neeche scroll kar raha hoon"}\n'
             '4) Type text in focused box: {"action":"type","text":"hello","enter":true,"voice":"Boss, text type kar raha hoon"}\n'
             '5) System button (back/home/recents): {"action":"system","key":"back","voice":"Boss, peeche ja raha hoon"}\n'
-            '6) Wait 2 seconds: {"action":"wait","voice":"Boss, load hone ka intezar kar raha hoon"}';
+            '6) Tap 240-dot grid (1-240 for games/canvas/unlabeled icons): {"action":"dot","dot":125,"voice":"Boss, dot 125 par tap kar raha hoon"}\n7) Copy text to clipboard: {"action":"clipboard","text":"copied text","voice":"Boss, clipboard mein copy kar diya"}\n8) Wait 2 seconds: {"action":"wait","voice":"Boss, load hone ka intezar kar raha hoon"}\n9) Mission complete (stop loop): {"action":"done","voice":"Boss, kaam poora ho gaya hai"}';
 
         final String userTextPrompt =
             'Boss Goal: $initialGoal\n'
@@ -455,7 +497,16 @@ class _JiHomeScreenState extends State<JiHomeScreen>
 
         if (!_isAgentRunning) break;
 
-        if (action == 'open_app') {
+        if (action == 'done') {
+          if (mounted) setState(() => _isAgentRunning = false);
+          break;
+        } else if (action == 'dot') {
+          final int dotNum = (actionJson['dot'] as num?)?.toInt() ?? 120;
+          await _channel.invokeMethod('tapDot', {'dot': dotNum});
+        } else if (action == 'clipboard') {
+          final String clipTxt = actionJson['text'] ?? '';
+          await _channel.invokeMethod('setClipboard', {'text': clipTxt});
+        } else if (action == 'open_app') {
           final String appName = actionJson['app'] ?? '';
           await _channel.invokeMethod('launchApp', {'appName': appName});
         } else if (action == 'gesture') {
@@ -829,7 +880,25 @@ class _JiHomeScreenState extends State<JiHomeScreen>
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: _toggleMic,
+                                child: Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: _isListening ? Colors.cyanAccent : const Color(0x8808142E),
+                                    border: Border.all(color: Colors.cyanAccent, width: 1.4),
+                                  ),
+                                  child: Icon(
+                                    _isListening ? Icons.graphic_eq : Icons.mic,
+                                    color: _isListening ? Colors.black : Colors.white,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
                               Expanded(
                                 child: TextField(
                                   controller: _chatController,

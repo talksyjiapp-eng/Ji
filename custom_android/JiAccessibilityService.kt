@@ -267,4 +267,20 @@ class JiAccessibilityService : AccessibilityService() {
         recordedSteps.forEach { array.put(it) }
         return array.toString()
     }
+
+    fun dotToCoordinates(dot: Int): Pair<Float, Float> {
+        val dm = resources.displayMetrics
+        val d = dot.coerceIn(1, 240) - 1
+        return Pair((dm.widthPixels / 10f) * (d % 10 + 0.5f), (dm.heightPixels / 24f) * (d / 10 + 0.5f))
+    }
+
+    fun setClipboardText(text: String): Boolean {
+        return try {
+            val cb = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("Ji", text))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 }
