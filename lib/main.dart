@@ -208,7 +208,10 @@ Rules:
         if (resp.statusCode == 200) {
           final data = jsonDecode(resp.body) as Map<String, dynamic>;
           final raw = (data['choices'][0]['message']['content'] as String).trim();
-          final clean = raw.replaceAll('```json', '').replaceAll('```', '').trim();
+          final stripped = raw.replaceAll('```json', '').replaceAll('```', '').trim();
+          final sIdx = stripped.indexOf('{');
+          final eIdx = stripped.lastIndexOf('}');
+          final clean = (sIdx != -1 && eIdx > sIdx) ? stripped.substring(sIdx, eIdx + 1) : stripped;
           decision = jsonDecode(clean) as Map<String, dynamic>;
           _history.add({'role': 'user', 'content': 'Step $_stepCount screen'});
           _history.add({'role': 'assistant', 'content': clean});

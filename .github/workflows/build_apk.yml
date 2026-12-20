@@ -45,7 +45,7 @@ jobs:
             sed -i 's/targetSdkVersion .*/targetSdkVersion 36/g' android/app/build.gradle
           fi
           if [ -f "android/build.gradle.kts" ]; then
-            printf '\nsubprojects {\n    plugins.withId("com.android.library") {\n        extensions.configure<com.android.build.gradle.LibraryExtension>("android") {\n            compileSdk = 36\n        }\n    }\n}\n' >> android/build.gradle.kts
+            printf '\nsubprojects {\n    plugins.withId("com.android.library") {\n        extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.compileSdkVersion(36)\n    }\n}\n' >> android/build.gradle.kts
           elif [ -f "android/build.gradle" ]; then
             printf '\nsubprojects {\n    plugins.withId("com.android.library") {\n        android {\n            compileSdkVersion 36\n        }\n    }\n}\n' >> android/build.gradle
           fi
