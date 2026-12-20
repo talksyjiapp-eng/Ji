@@ -46,9 +46,9 @@ jobs:
             sed -i 's/targetSdkVersion .*/targetSdkVersion 36/g' android/app/build.gradle
           fi
           if [ -f "android/build.gradle.kts" ]; then
-            printf '\nsubprojects {\n    afterEvaluate {\n        if (project.hasProperty("android")) {\n            extensions.configure<com.android.build.gradle.BaseExtension>("android") {\n                compileSdkVersion(36)\n            }\n        }\n    }\n}\n' >> android/build.gradle.kts
+            printf '\nsubprojects {\n    plugins.withId("com.android.library") {\n        extensions.configure<com.android.build.gradle.LibraryExtension>("android") {\n            compileSdk = 36\n        }\n    }\n}\n' >> android/build.gradle.kts
           elif [ -f "android/build.gradle" ]; then
-            printf '\nsubprojects {\n    afterEvaluate {\n        if (project.hasProperty("android")) {\n            android {\n                compileSdkVersion 36\n            }\n        }\n    }\n}\n' >> android/build.gradle
+            printf '\nsubprojects {\n    plugins.withId("com.android.library") {\n        android {\n            compileSdkVersion 36\n        }\n    }\n}\n' >> android/build.gradle
           fi
       - run: flutter pub get
       - run: flutter build apk --release --no-shrink
