@@ -35,30 +35,11 @@ jobs:
           cp -f custom_android/accessibility_service_config.xml android/app/src/main/res/xml/
           cp -f custom_android/strings.xml android/app/src/main/res/values/
           cp -f custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          python3 - << 'PY_GRADLE'
-import re, os
-p = 'android/app/build.gradle.kts'
-if os.path.exists(p):
-    s = open(p, encoding='utf-8').read()
-    s = re.sub(r'(?m)^(\s*compileSdk\s*=\s*).*$', r'\g<1>36', s)
-    s = re.sub(r'(?m)^(\s*minSdk\s*=\s*).*$', r'\g<1>24', s)
-    s = re.sub(r'(?m)^(\s*targetSdk\s*=\s*).*$', r'\g<1>36', s)
-    open(p, 'w', encoding='utf-8').write(s)
-PY_GRADLE
+          python3 -c 'import os, re; p="android/app/build.gradle.kts"; s=open(p,encoding="utf-8").read() if os.path.exists(p) else ""; s=re.sub(r"(?m)^(\s*compileSdk\s*=\s*).*$",r"\g<1>36",s); s=re.sub(r"(?m)^(\s*minSdk\s*=\s*).*$",r"\g<1>24",s); s=re.sub(r"(?m)^(\s*targetSdk\s*=\s*).*$",r"\g<1>36",s); open(p,"w",encoding="utf-8").write(s) if s else None'
       - run: flutter pub get
       - name: Patch Pub-Cache Plugins compileSdk 36
         run: |
-          python3 - << 'PY_PUB'
-import glob, os, re
-for p in glob.glob(os.path.expanduser('~/.pub-cache/hosted/pub.dev/*/android/build.gradle*')):
-    s = open(p, encoding='utf-8').read()
-    if 'android {' not in s: continue
-    s2 = re.sub(r'\bcompileSdkVersion\s+\S+', 'compileSdk = 36', s)
-    if 'compileSdk' not in s2:
-        s2 = s2.replace('android {', 'android {\n    compileSdk = 36', 1)
-    if s2 != s:
-        open(p, 'w', encoding='utf-8').write(s2)
-PY_PUB
+          python3 -c 'import glob, os, re; [open(p,"w",encoding="utf-8").write(re.sub(r"compileSdkVersion\s+\S+","compileSdk = 36",open(p,encoding="utf-8").read()) if "compileSdkVersion" in open(p,encoding="utf-8").read() else open(p,encoding="utf-8").read().replace("android {","android {\n    compileSdk = 36",1)) for p in glob.glob(os.path.expanduser("~/.pub-cache/hosted/pub.dev/*/android/build.gradle*")) if "android {" in open(p,encoding="utf-8").read() and "compileSdk" not in open(p,encoding="utf-8").read()]'
       - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --release --no-shrink
       - uses: actions/upload-artifact@v4
