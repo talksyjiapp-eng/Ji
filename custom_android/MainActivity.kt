@@ -1,15 +1,11 @@
 package com.example.ji_agent
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -19,159 +15,104 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
-            val service = JiAccessibilityService.instance
-
+            val svc = JiAccessibilityService.instance
             when (call.method) {
-                "isServiceEnabled" -> result.success(service != null)
-
-                "checkAllPermissions" -> {
-                    val acc = service != null
-                    val overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        Settings.canDrawOverlays(this)
-                    } else true
-                    val mic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    result.success(mapOf("accessibility" to acc, "overlay" to overlay, "mic" to mic))
+                "isServiceEnabled" -> {
+                    result.success(svc != null)
                 }
-
-                "requestRuntimePermissions" -> {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
-                    }
-                    result.success(true)
-                }
-
-                "openOverlaySettings" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:$packageName")
-                        ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-                        startActivity(intent)
-                    }
-                    result.success(true)
-                }
-
                 "openAccessibilitySettings" -> {
-                    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(true)
+                }
+                "requestBatteryUnrestricted" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:$packageName")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        }
                     }
-                    startActivity(intent)
                     result.success(true)
                 }
-
-                "showBubble" -> {
-                    service?.showSystemFloatingBubble()
-                    result.success(true)
-                }
-
-                "setCallAudioMode" -> {
-                    val active = call.argument<Boolean>("active") ?: false
-                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    if (active) {
-                        am.mode = AudioManager.MODE_IN_COMMUNICATION
-                        am.isSpeakerphoneOn = true
+                "startKeepAlive" -> {
+                    val status = call.argument<String>("status") ?: "Ji Agent Running"
+                    val intent = Intent(this, AgentKeepAliveService::class.java).apply {
+                        putExtra("status", status)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
                     } else {
-                        am.mode = AudioManager.MODE_NORMAL
+                        startService(intent)
                     }
                     result.success(true)
                 }
-
-                "launchApp" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else result.success(service.launchAppByName(call.argument<String>("appName") ?: ""))
+                "stopKeepAlive" -> {
+                    stopService(Intent(this, AgentKeepAliveService::class.java))
+                    result.success(true)
                 }
-
-                "dumpScreenMap" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else result.success(service.dumpScreenMap())
+                "getScreenElements" -> {
+                    result.success(svc?.dumpScreenElements() ?: "[]")
                 }
-
-                "captureScreenBase64" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else service.captureScreenBase64 { b64 -> runOnUiThread { result.success(b64) } }
-                }
-
-                "executePathGesture" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        val rawPoints = call.argument<List<List<Number>>>("points") ?: emptyList()
-                        val duration = (call.argument<Number>("duration") ?: 350).toLong()
-                        val points = rawPoints.map { Pair(it[0].toFloat(), it[1].toFloat()) }
-                        service.executePathGesture(points, duration) { ok -> runOnUiThread { result.success(ok) } }
-                    }
-                }
-
-                "drawStrokes" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        val rawStrokes = call.argument<List<List<List<Number>>>>("strokes") ?: emptyList()
-                        val dur = (call.argument<Number>("duration") ?: 300).toLong()
-                        val strokes = rawStrokes.map { st -> st.map { pt -> Pair(pt[0].toFloat(), pt[1].toFloat()) } }
-                        service.executeMultiStrokeDrawing(strokes, dur) { ok -> runOnUiThread { result.success(ok) } }
-                    }
-                }
-
-                "pinch" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        val cx = (call.argument<Number>("x") ?: 540).toFloat()
-                        val cy = (call.argument<Number>("y") ?: 1200).toFloat()
-                        val zoomIn = call.argument<Boolean>("zoomIn") ?: true
-                        service.executePinchGesture(cx, cy, zoomIn) { ok -> runOnUiThread { result.success(ok) } }
-                    }
-                }
-
                 "tapDot" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        val pt = service.dotToCoordinates((call.argument<Number>("dot") ?: 120).toInt())
-                        service.executePathGesture(listOf(pt), 90) { ok -> runOnUiThread { result.success(ok) } }
+                    val dot = (call.argument<Number>("dot")?.toInt() ?: 120).coerceIn(1, 240)
+                    val metrics = resources.displayMetrics
+                    val idx = dot - 1
+                    val col = idx % 10
+                    val row = idx / 10
+                    val x = ((col + 0.5f) / 10f) * metrics.widthPixels
+                    val y = ((row + 0.5f) / 24f) * metrics.heightPixels
+                    result.success(svc?.tapAt(x, y) ?: false)
+                }
+                "tapXY" -> {
+                    val x = call.argument<Number>("x")?.toFloat() ?: 0f
+                    val y = call.argument<Number>("y")?.toFloat() ?: 0f
+                    result.success(svc?.tapAt(x, y) ?: false)
+                }
+                "swipe" -> {
+                    val dir = call.argument<String>("direction") ?: "up"
+                    val metrics = resources.displayMetrics
+                    val cx = metrics.widthPixels * 0.5f
+                    val h = metrics.heightPixels.toFloat()
+                    val ok = when (dir) {
+                        "up" -> svc?.swipe(cx, h * 0.75f, cx, h * 0.25f) ?: false
+                        "down" -> svc?.swipe(cx, h * 0.25f, cx, h * 0.75f) ?: false
+                        "left" -> svc?.swipe(metrics.widthPixels * 0.85f, h * 0.5f, metrics.widthPixels * 0.15f, h * 0.5f) ?: false
+                        "right" -> svc?.swipe(metrics.widthPixels * 0.15f, h * 0.5f, metrics.widthPixels * 0.85f, h * 0.5f) ?: false
+                        else -> false
                     }
+                    result.success(ok)
                 }
-
-                "setClipboard" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else result.success(service.setClipboardText(call.argument<String>("text") ?: ""))
+                "inputText" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    result.success(svc?.inputText(text) ?: false)
                 }
-
-                "smartScroll" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        val dir = call.argument<String>("direction") ?: "down"
-                        service.smartScroll(dir) { ok -> runOnUiThread { result.success(ok) } }
+                "pressEnter" -> {
+                    result.success(svc?.pressEnter() ?: false)
+                }
+                "globalAction" -> {
+                    val action = call.argument<String>("action") ?: "back"
+                    val code = when (action) {
+                        "home" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+                        "recents" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+                        else -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
                     }
+                    result.success(svc?.performGlobalAction(code) ?: false)
                 }
-
-                "systemAction" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else result.success(service.performSystemAction(call.argument<String>("action") ?: "back"))
-                }
-
-                "smartType" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        val txt = call.argument<String>("text") ?: ""
-                        val clear = call.argument<Boolean>("clear") ?: false
-                        val enter = call.argument<Boolean>("enter") ?: true
-                        result.success(service.smartUniversalType(txt, clear, enter))
-                    }
-                }
-
-                "startTeaching" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else {
-                        service.startTeaching()
+                "launchApp" -> {
+                    val pkg = call.argument<String>("package") ?: ""
+                    val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(launchIntent)
                         result.success(true)
+                    } else {
+                        result.success(false)
                     }
                 }
-
-                "stopTeaching" -> {
-                    if (service == null) result.error("NO_SERVICE", "Off", null)
-                    else result.success(service.stopTeachingAndExportJson())
-                }
-
                 else -> result.notImplemented()
             }
         }

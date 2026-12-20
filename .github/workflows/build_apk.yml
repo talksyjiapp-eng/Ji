@@ -31,8 +31,7 @@ jobs:
           mkdir -p android/app/src/main/kotlin/com/example/ji_agent
           mkdir -p android/app/src/main/res/xml
           mkdir -p android/app/src/main/res/values
-          cp -f custom_android/JiAccessibilityService.kt android/app/src/main/kotlin/com/example/ji_agent/
-          cp -f custom_android/MainActivity.kt android/app/src/main/kotlin/com/example/ji_agent/
+          cp -f custom_android/*.kt android/app/src/main/kotlin/com/example/ji_agent/
           cp -f custom_android/accessibility_service_config.xml android/app/src/main/res/xml/
           cp -f custom_android/strings.xml android/app/src/main/res/values/
           cp -f custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
@@ -51,6 +50,7 @@ jobs:
             printf '\nsubprojects {\n    plugins.withId("com.android.library") {\n        android {\n            compileSdkVersion 36\n        }\n    }\n}\n' >> android/build.gradle
           fi
       - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --release --no-shrink
       - uses: actions/upload-artifact@v4
         with:

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ji</string>
-    <string name="accessibility_service_description">Ji Autonomous AI Touch, Screen &amp; Voice Assistant</string>
+    <string name="accessibility_service_description">Ji Autonomous Screen &amp; Touch Agent</string>
 </resources>
