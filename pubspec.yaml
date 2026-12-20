@@ -1,7 +1,7 @@
 name: ji_agent
-description: Ji Continuous Autonomous AI Agent
+description: Ji Autonomous AI Agent
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.2.0+3
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
