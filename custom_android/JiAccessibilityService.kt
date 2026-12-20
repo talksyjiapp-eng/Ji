@@ -58,13 +58,20 @@ class JiAccessibilityService : AccessibilityService() {
 
         try {
             windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            val bg = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#E60B0F24"))
+                setStroke(4, Color.parseColor("#00E5FF"))
+            }
             val bubble = TextView(this).apply {
                 text = "Ji"
-                textSize = 15f
+                textSize = 16f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                setBackgroundColor(Color.parseColor("#CC140826"))
-                setPadding(26, 20, 26, 20)
+                background = bg
+                width = 128
+                height = 128
             }
 
             val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -405,5 +412,19 @@ class JiAccessibilityService : AccessibilityService() {
     fun stopTeachingAndExportJson(): String {
         isRecording = false
         return JSONArray().apply { recordedSteps.forEach { put(it) } }.toString()
+    }
+
+    fun smartScroll(direction: String, onComplete: ((Boolean) -> Unit)? = null) {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val pts = when (direction.lowercase()) {
+            "down" -> listOf(Pair(w * 0.5f, h * 0.75f), Pair(w * 0.5f, h * 0.25f))
+            "up" -> listOf(Pair(w * 0.5f, h * 0.25f), Pair(w * 0.5f, h * 0.75f))
+            "left" -> listOf(Pair(w * 0.85f, h * 0.5f), Pair(w * 0.15f, h * 0.5f))
+            "right" -> listOf(Pair(w * 0.15f, h * 0.5f), Pair(w * 0.85f, h * 0.5f))
+            else -> listOf(Pair(w * 0.5f, h * 0.70f), Pair(w * 0.5f, h * 0.30f))
+        }
+        executePathGesture(pts, 320L, onComplete)
     }
 }

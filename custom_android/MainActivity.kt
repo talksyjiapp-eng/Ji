@@ -136,6 +136,14 @@ class MainActivity : FlutterActivity() {
                     else result.success(service.setClipboardText(call.argument<String>("text") ?: ""))
                 }
 
+                "smartScroll" -> {
+                    if (service == null) result.error("NO_SERVICE", "Off", null)
+                    else {
+                        val dir = call.argument<String>("direction") ?: "down"
+                        service.smartScroll(dir) { ok -> runOnUiThread { result.success(ok) } }
+                    }
+                }
+
                 "systemAction" -> {
                     if (service == null) result.error("NO_SERVICE", "Off", null)
                     else result.success(service.performSystemAction(call.argument<String>("action") ?: "back"))

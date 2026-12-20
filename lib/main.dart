@@ -205,10 +205,11 @@ class _JiHomeScreenState extends State<JiHomeScreen>
           }
         }
       },
-      onError: (_) {
+      onError: (_) async {
+        await _speech.cancel();
         if (mounted) setState(() => _isListening = false);
         if (_isLiveCallActive && !_isSpeaking) {
-          Future.delayed(const Duration(milliseconds: 800), _keepMicListeningInCall);
+          Future.delayed(const Duration(milliseconds: 600), _keepMicListeningInCall);
         }
       },
     );
@@ -537,7 +538,7 @@ class _JiHomeScreenState extends State<JiHomeScreen>
             'Output ONLY a single raw JSON object with a short Hinglish "voice" message:\n'
             '1) Open app: {"action":"open_app","app":"WhatsApp","voice":"Boss, WhatsApp khol raha hoon"}\n'
             '2) Tap or Long-Press: {"action":"gesture","points":[[x,y]],"duration":90,"voice":"Boss, tap kar raha hoon"}\n'
-            '3) Swipe/Scroll: {"action":"gesture","points":[[540,1700],[540,500]],"duration":350,"voice":"Boss, scroll kar raha hoon"}\n'
+            '3) Smart Scroll (up/down/left/right): {"action":"scroll","dir":"down","voice":"Boss, neeche scroll kar raha hoon"}\n'
             '4) Multi-Stroke Drawing/Sketching: {"action":"draw_strokes","strokes":[[[200,800],[800,800]],[[500,500],[500,1100]]],"duration":300,"voice":"Boss, screen par draw kar raha hoon"}\n'
             '5) Two-Finger Pinch Zoom: {"action":"pinch","x":540,"y":1200,"zoomIn":true,"voice":"Boss, zoom kar raha hoon"}\n'
             '6) Tap 240-dot grid (1-240): {"action":"dot","dot":125,"voice":"Boss, dot 125 tap kar raha hoon"}\n'
@@ -634,6 +635,8 @@ class _JiHomeScreenState extends State<JiHomeScreen>
             'clear': actionJson['clear'] ?? false,
             'enter': actionJson['enter'] ?? true,
           });
+        } else if (action == 'scroll') {
+          await _channel.invokeMethod('smartScroll', {'direction': actionJson['dir'] ?? 'down'});
         } else if (action == 'system') {
           await _channel.invokeMethod('systemAction', {'action': actionJson['key'] ?? 'back'});
         }
