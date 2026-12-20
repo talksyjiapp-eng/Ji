@@ -49,9 +49,11 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   final TextEditingController _bridgeUrlController = TextEditingController(text: 'http://127.0.0.1:8765');
   final FlutterTts _tts = FlutterTts();
   final SpeechToText _stt = SpeechToText();
+  http.Client _httpClient = http.Client();
 
   late AnimationController _animController;
   bool _serviceEnabled = false;
+  bool _sttReady = false;
   bool _isRunning = false;
   bool _isListening = false;
   bool _isSpeaking = false;
@@ -59,7 +61,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   int _stepCount = 0;
   String _statusLabel = 'IDLE — READY';
   final List<String> _logs = <String>[];
-  final List> _history = >[];
+  final List<Map<String, dynamic>> _history = <Map<String, dynamic>>[];
 
   @override
   void initState() {
@@ -82,7 +84,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
       _tts.setCompletionHandler(() {
         if (mounted) setState(() => _isSpeaking = false);
       });
-      await _stt.initialize();
+      _sttReady = await _stt.initialize();
     } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
@@ -110,6 +112,11 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     });
   }
 
+  void _speakAsync(String text) {
+    if (text.trim().isEmpty) return;
+    unawaited(_tts.speak(text));
+  }
+
   Future<void> _saveCheckpoint() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('nv_api_key', _apiKeyController.text.trim());
@@ -119,6 +126,13 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   }
 
   Future<void> _toggleVoiceInput() async {
+    if (!_sttReady) {
+      _sttReady = await _stt.initialize();
+      if (!_sttReady) {
+        _addLog('Speech service unavailable on device.');
+        return;
+      }
+    }
     if (_isListening) {
       await _stt.stop();
       setState(() => _isListening = false);
@@ -162,7 +176,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
       _statusLabel = 'AUTONOMOUS LOOP ACTIVE';
     });
     _addLog('Started autonomous task: $goal');
-    await _tts.speak('Ji shuru ho gaya hai.');
+    _speakAsync('Ji shuru ho gaya hai.');
 
     const models = <String>[
       'meta/llama-3.3-70b-instruct',
@@ -181,26 +195,33 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
       try {
         screenJson = await _channel.invokeMethod<String>('getScreenElements') ?? '[]';
       } catch (_) {}
+      if (screenJson == '[]') {
+        _addLog('Waiting for active screen content...');
+        await Future.delayed(const Duration(seconds: 3));
+        continue;
+      }
 
       const systemPrompt = '''You are Ji, an autonomous Android AI agent operating a 10x24 screen dot grid (dots 1..240).
-Respond ONLY with a valid JSON object (no markdown):
+Respond ONLY with a valid compact JSON object (no markdown):
 {"thought":"short reason","action":"tap_dot|input_text|enter|swipe|back|home|launch_app|bridge_cmd|wait|done","dot":120,"text":"","direction":"up","package":"","speak":""}
 Rules:
+- Keep "thought" under 12 words.
 - To type into a search/text field: first tap_dot on the editable field, then on the next step use input_text, then enter.
 - Use bridge_cmd with "text" holding a shell command if Termux bridge is active.
 - Keep working step by step until the goal is completely finished, then use action "done".''';
 
       final userPrompt = 'Goal: $goal\nStep: $_stepCount\nVisible Screen Elements: $screenJson';
+      final recentHistory = _history.sublist(max(0, _history.length - 6));
 
-      final List> messages = >[
+      final List<Map<String, dynamic>> messages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
-        ..._history.take(6),
+        ...recentHistory,
         {'role': 'user', 'content': userPrompt},
       ];
 
       Map<String, dynamic>? decision;
       try {
-        final resp = await http
+        final resp = await _httpClient
             .post(
               Uri.parse('https://integrate.api.nvidia.com/v1/chat/completions'),
               headers: {
@@ -211,7 +232,7 @@ Rules:
                 'model': models[modelIdx % models.length],
                 'messages': messages,
                 'temperature': 0.2,
-                'max_tokens': 350,
+                'max_tokens': 700,
               }),
             )
             .timeout(const Duration(seconds: 25));
@@ -226,7 +247,7 @@ Rules:
           decision = jsonDecode(clean) as Map<String, dynamic>;
           _history.add({'role': 'user', 'content': 'Step $_stepCount screen'});
           _history.add({'role': 'assistant', 'content': clean});
-          if (_history.length > 12) {
+          if (_history.length > 16) {
             _history.removeRange(0, 2);
           }
         } else if (resp.statusCode == 429 || resp.statusCode >= 500) {
@@ -254,7 +275,7 @@ Rules:
       _addLog('Step $_stepCount [$action]: $thought');
 
       if (speak.isNotEmpty) {
-        await _tts.speak(speak);
+        _speakAsync(speak);
       }
 
       if (action == 'tap_dot') {
@@ -274,7 +295,7 @@ Rules:
         await _runBridgeCommand((decision['text'] ?? '').toString());
       } else if (action == 'done') {
         _addLog('Goal completed at step $_stepCount!');
-        await _tts.speak('Kaam poora ho gaya hai.');
+        _speakAsync('Kaam poora ho gaya hai.');
         break;
       }
 
@@ -288,7 +309,7 @@ Rules:
     if (cmd.isEmpty) return;
     try {
       final url = Uri.parse('${_bridgeUrlController.text.trim()}/run');
-      final r = await http
+      final r = await _httpClient
           .post(
             url,
             headers: {'Content-Type': 'application/json'},
@@ -304,6 +325,8 @@ Rules:
 
   Future<void> _stopAutonomousLoop() async {
     try {
+      _httpClient.close();
+      _httpClient = http.Client();
       await _channel.invokeMethod('stopKeepAlive');
     } catch (_) {}
     if (mounted) {
@@ -321,6 +344,7 @@ Rules:
     _goalController.dispose();
     _apiKeyController.dispose();
     _bridgeUrlController.dispose();
+    _httpClient.close();
     super.dispose();
   }
 

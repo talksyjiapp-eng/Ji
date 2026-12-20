@@ -31,10 +31,10 @@ class MainActivity : FlutterActivity() {
                                 data = Uri.parse("package:$packageName")
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                             startActivity(intent)
-                       }
+                            startActivity(intent)
+                        }
                     }
-                     result.success(true)
+                    result.success(true)
                 }
                 "startKeepAlive" -> {
                     val status = call.argument<String>("status") ?: "Ji Agent Running"
@@ -64,7 +64,7 @@ class MainActivity : FlutterActivity() {
                     result.success(svc?.tapAt(x, y) ?: false)
                 }
                 "tapXY" -> {
-                   val x = call.argument<Number>("x")?.toFloat() ?: 0f
+                    val x = call.argument<Number>("x")?.toFloat() ?: 0f
                     val y = call.argument<Number>("y")?.toFloat() ?: 0f
                     result.success(svc?.tapAt(x, y) ?: false)
                 }
@@ -77,7 +77,7 @@ class MainActivity : FlutterActivity() {
                         "up" -> svc?.swipe(cx, h * 0.75f, cx, h * 0.25f) ?: false
                         "down" -> svc?.swipe(cx, h * 0.25f, cx, h * 0.75f) ?: false
                         "left" -> svc?.swipe(metrics.widthPixels * 0.85f, h * 0.5f, metrics.widthPixels * 0.15f, h * 0.5f) ?: false
-                       "right" -> svc?.swipe(metrics.widthPixels * 0.15f, h * 0.5f, metrics.widthPixels * 0.85f, h * 0.5f) ?: false
+                        "right" -> svc?.swipe(metrics.widthPixels * 0.15f, h * 0.5f, metrics.widthPixels * 0.85f, h * 0.5f) ?: false
                         else -> false
                     }
                     result.success(ok)
