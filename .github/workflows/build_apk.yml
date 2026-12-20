@@ -67,6 +67,7 @@ jobs:
         run: |
           nl -ba lib/main.dart | sed -n '70,77p;338,346p'
           python3 -c 'import pathlib; t=pathlib.Path("lib/main.dart").read_text(); assert t.count("class _JiHomeScreenState")==1; print("MAIN_DART_OK", len(t.splitlines()))'
+          bash tools/security/check_repo.sh
           flutter analyze --no-fatal-infos
           flutter build apk --release --no-shrink
 
