@@ -45,6 +45,33 @@ jobs:
             sed -i 's/minSdkVersion .*/minSdkVersion 24/g' android/app/build.gradle
             sed -i 's/targetSdkVersion .*/targetSdkVersion 36/g' android/app/build.gradle
           fi
+          if [ -f "android/build.gradle.kts" ]; then
+            cat << 'GRADLE_EOF' >> android/build.gradle.kts
+
+subprojects {
+    afterEvaluate {
+        if (project.hasProperty("android")) {
+            extensions.configure<com.android.build.gradle.BaseExtension>("android") {
+                compileSdkVersion(36)
+            }
+        }
+    }
+}
+GRADLE_EOF
+          elif [ -f "android/build.gradle" ]; then
+            cat << 'GRADLE_EOF' >> android/build.gradle
+
+subprojects {
+    afterEvaluate {
+        if (project.hasProperty("android")) {
+            android {
+                compileSdkVersion 36
+            }
+        }
+    }
+}
+GRADLE_EOF
+          fi
       - run: flutter pub get
       - run: flutter build apk --release --no-shrink
       - uses: actions/upload-artifact@v4
