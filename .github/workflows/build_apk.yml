@@ -37,25 +37,25 @@ jobs:
 
           app_gradle = Path("android/app/build.gradle.kts")
           if app_gradle.exists():
-              g = app_gradle.read_text()
+              g = app_gradle.read_text(encoding="utf-8")
               g = re.sub(r'compileSdk\s*=\s*\S+', 'compileSdk = 36', g)
               g = re.sub(r'targetSdk\s*=\s*\S+', 'targetSdk = 36', g)
               g = re.sub(r'minSdk\s*=\s*\S+', 'minSdk = 24', g)
-              app_gradle.write_text(g)
+              app_gradle.write_text(g, encoding="utf-8")
           else:
               app_g = Path("android/app/build.gradle")
-              g = app_g.read_text()
+              g = app_g.read_text(encoding="utf-8")
               g = re.sub(r'compileSdk(?:Version)?\s+\S+', 'compileSdkVersion 36', g)
               g = re.sub(r'targetSdk(?:Version)?\s+\S+', 'targetSdkVersion 36', g)
               g = re.sub(r'minSdk(?:Version)?\s+\S+', 'minSdkVersion 24', g)
-              app_g.write_text(g)
+              app_g.write_text(g, encoding="utf-8")
 
           root_kts = Path("android/build.gradle.kts")
           if root_kts.exists():
-              r = root_kts.read_text()
+              r = root_kts.read_text(encoding="utf-8")
               if "subprojects" not in r:
                   r += '\nsubprojects { afterEvaluate { if (plugins.hasPlugin("com.android.library")) { extensions.configure<com.android.build.gradle.LibraryExtension> { compileSdk = 36; if (namespace == null) namespace = group.toString() } } } }\n'
-                  root_kts.write_text(r)
+                  root_kts.write_text(r, encoding="utf-8")
           GRADLE_PATCH
 
       - name: Install pub dependencies
@@ -65,6 +65,7 @@ jobs:
 
       - name: Analyze & Build Release APK
         run: |
+          nl -ba lib/main.dart | sed -n '70,77p;338,346p'
           flutter analyze --no-fatal-infos
           flutter build apk --release --no-shrink
 
