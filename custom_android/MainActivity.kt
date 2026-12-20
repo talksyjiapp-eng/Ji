@@ -137,6 +137,18 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "setCallAudioMode" -> {
+                    val active = call.argument<Boolean>("active") ?: false
+                    val am = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                    if (active) {
+                        am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                        am.isSpeakerphoneOn = true
+                    } else {
+                        am.mode = android.media.AudioManager.MODE_NORMAL
+                    }
+                    result.success(true)
+                }
+
                 "stopTeaching" -> {
                     if (service == null) result.error("NO_SERVICE", "Service off", null)
                     else result.success(service.stopTeachingAndExportJson())

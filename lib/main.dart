@@ -49,6 +49,8 @@ class _JiHomeScreenState extends State<JiHomeScreen>
   final FlutterTts _tts = FlutterTts();
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _isListening = false;
+  bool _isLiveCallActive = false;
+  String _liveGoal = '';
 
   String _nvidiaApiKey = '';
   String _selectedModel = 'meta/llama-3.3-70b-instruct';
@@ -103,14 +105,18 @@ class _JiHomeScreenState extends State<JiHomeScreen>
 
   Future<void> _initTts() async {
     await _tts.setLanguage('hi-IN');
-    await _tts.setSpeechRate(0.52);
-    await _tts.setPitch(1.05);
+    await _tts.setSpeechRate(0.49);
+    await _tts.setPitch(0.98);
+    await _tts.setVolume(1.0);
 
     _tts.setStartHandler(() {
       if (mounted) setState(() => _isSpeaking = true);
     });
     _tts.setCompletionHandler(() {
       if (mounted) setState(() => _isSpeaking = false);
+      if (_isLiveCallActive) {
+        Future.delayed(const Duration(milliseconds: 250), _keepMicListeningInCall);
+      }
     });
     _tts.setCancelHandler(() {
       if (mounted) setState(() => _isSpeaking = false);
@@ -154,6 +160,103 @@ class _JiHomeScreenState extends State<JiHomeScreen>
         }
       },
     );
+  }
+
+  Future<void> _startLiveCall([String? initialPrompt]) async {
+    await _refreshAllPermissions(autoPrompt: false);
+    if (!_serviceActive) {
+      await _speakBoss('Boss, pehle accessibility permission on kar dijiye.');
+      await _channel.invokeMethod('openAccessibilitySettings');
+      return;
+    }
+    if (_nvidiaApiKey.isEmpty) {
+      await _speakBoss('Boss, pehle Ji logo par tap karke Nvidia API key save kijiye.');
+      _showApiSetupSheet();
+      return;
+    }
+
+    await _channel.invokeMethod('setCallAudioMode', {'active': true});
+    setState(() {
+      _isLiveCallActive = true;
+      _liveGoal = (initialPrompt != null && initialPrompt.trim().isNotEmpty)
+          ? initialPrompt.trim()
+          : 'Boss ki screen dekho, baat suno aur live madad karo';
+      _logs.insert(0, 'Live Call Connected Boss!');
+    });
+
+    await _speakBoss('Haan Boss, Live Call chalu hai. Main screen dekh raha hoon aur sun raha hoon, boliye.');
+    _keepMicListeningInCall();
+    if (!_isAgentRunning) {
+      _startContinuousLoop(_liveGoal);
+    }
+  }
+
+  Future<void> _keepMicListeningInCall() async {
+    if (!_isLiveCallActive || _isListening || _isSpeaking) return;
+    final ok = await _speech.initialize(
+      onStatus: (s) {
+        if ((s == 'done' || s == 'notListening') && mounted) {
+          setState(() => _isListening = false);
+          if (_isLiveCallActive && !_isSpeaking) {
+            Future.delayed(const Duration(milliseconds: 350), _keepMicListeningInCall);
+          }
+        }
+      },
+      onError: (_) {
+        if (mounted) setState(() => _isListening = false);
+        if (_isLiveCallActive && !_isSpeaking) {
+          Future.delayed(const Duration(milliseconds: 700), _keepMicListeningInCall);
+        }
+      },
+    );
+    if (!ok || !_isLiveCallActive) return;
+
+    if (mounted) setState(() => _isListening = true);
+    await _speech.listen(
+      localeId: 'hi_IN',
+      listenFor: const Duration(seconds: 30),
+      pauseFor: const Duration(seconds: 3),
+      onResult: (r) async {
+        final spoken = r.recognizedWords.trim();
+        if (spoken.isNotEmpty && mounted) {
+          setState(() => _currentStatusBanner = 'Boss: "$spoken"');
+        }
+        if (r.finalResult && spoken.isNotEmpty) {
+          if (mounted) setState(() => _isListening = false);
+          if (spoken.toLowerCase().contains('ruko') || spoken.toLowerCase().contains('stop')) {
+            await _stopLiveCall();
+            return;
+          }
+          // Barge-in: Boss ki nayi baat par turant goal update
+          await _tts.stop();
+          setState(() {
+            _liveGoal = spoken;
+            _logs.insert(0, 'Boss (Live): $spoken');
+          });
+          if (!_isAgentRunning) {
+            _startContinuousLoop(spoken);
+          } else {
+            Future.delayed(const Duration(milliseconds: 350), _keepMicListeningInCall);
+          }
+        }
+      },
+    );
+  }
+
+  Future<void> _stopLiveCall() async {
+    await _speech.stop();
+    await _tts.stop();
+    await _channel.invokeMethod('setCallAudioMode', {'active': false});
+    if (mounted) {
+      setState(() {
+        _isLiveCallActive = false;
+        _isListening = false;
+        _isAgentRunning = false;
+        _isSpeaking = false;
+        _currentStatusBanner = 'Live Call Ended • Ready Boss';
+        _logs.insert(0, 'Live Call samapt Boss.');
+      });
+    }
   }
 
   Future<void> _speakBoss(String text) async {
@@ -434,7 +537,7 @@ class _JiHomeScreenState extends State<JiHomeScreen>
             '6) Tap 240-dot grid (1-240 for games/canvas/unlabeled icons): {"action":"dot","dot":125,"voice":"Boss, dot 125 par tap kar raha hoon"}\n7) Copy text to clipboard: {"action":"clipboard","text":"copied text","voice":"Boss, clipboard mein copy kar diya"}\n8) Wait 2 seconds: {"action":"wait","voice":"Boss, load hone ka intezar kar raha hoon"}\n9) Mission complete (stop loop): {"action":"done","voice":"Boss, kaam poora ho gaya hai"}';
 
         final String userTextPrompt =
-            'Boss Goal: $initialGoal\n'
+            'Boss Goal: ${_liveGoal.isNotEmpty ? _liveGoal : initialGoal}\n'
             'Cycle: $cycle | StuckCount: $stuckCount\n'
             'Recent Actions: $recentHistory\n'
             'Saved Skills: ${_savedSkills.keys.toList()}\n'
@@ -925,13 +1028,12 @@ class _JiHomeScreenState extends State<JiHomeScreen>
                               const SizedBox(width: 10),
                               GestureDetector(
                                 onTap: () {
-                                  if (_isAgentRunning) {
-                                    _stopAgentLoop();
-                                  } else if (_chatController.text.trim().isNotEmpty) {
-                                    _startContinuousLoop(_chatController.text.trim());
-                                    _chatController.clear();
+                                  if (_isLiveCallActive || _isAgentRunning) {
+                                    _stopLiveCall();
                                   } else {
-                                    _startContinuousLoop('Boss ki screen dekho aur helpful kaam karo');
+                                    final txt = _chatController.text.trim();
+                                    _chatController.clear();
+                                    _startLiveCall(txt);
                                   }
                                 },
                                 child: Container(
