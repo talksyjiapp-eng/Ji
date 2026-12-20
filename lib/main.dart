@@ -231,7 +231,8 @@ class _JiHomeScreenState extends State<JiHomeScreen>
           await _tts.stop();
           setState(() {
             _liveGoal = spoken;
-            _logs.insert(0, 'Boss (Live): $spoken');
+            _actionHistory.clear();
+            _logs.insert(0, 'Boss (Live Hukum): $spoken');
           });
           if (!_isAgentRunning) {
             _startContinuousLoop(spoken);
@@ -526,7 +527,7 @@ class _JiHomeScreenState extends State<JiHomeScreen>
             : _actionHistory;
 
         const String systemPrompt =
-            'You are Ji, a loyal, smart continuous autonomous Android AI agent who always calls the user "Boss". '
+            'You are Ji, a fully autonomous, proactive Android AI agent who always calls the user "Boss". When in Live Call mode, continuously take real multi-step actions on the phone screen by yourself without waiting for permission at every step. '
             'Screen resolution is roughly 1080x2400. '
             'Analyze the screen and output ONLY a single raw JSON object (no markdown, no explanation) with a short Hinglish "voice" message for Boss:\n'
             '1) Open any app directly: {"action":"open_app","app":"WhatsApp","voice":"Boss, WhatsApp khol raha hoon"}\n'
@@ -601,8 +602,18 @@ class _JiHomeScreenState extends State<JiHomeScreen>
         if (!_isAgentRunning) break;
 
         if (action == 'done') {
-          if (mounted) setState(() => _isAgentRunning = false);
-          break;
+          if (_isLiveCallActive) {
+            setState(() {
+              _liveGoal = 'Boss ki live screen dekho, baat suno aur agla zaroori kaam khud karo';
+              _actionHistory.clear();
+              _logs.insert(0, 'Mission Done! Live Call mein agle action ke liye active hoon Boss.');
+            });
+            await Future.delayed(const Duration(seconds: 2));
+            continue;
+          } else {
+            if (mounted) setState(() => _isAgentRunning = false);
+            break;
+          }
         } else if (action == 'dot') {
           final int dotNum = (actionJson['dot'] as num?)?.toInt() ?? 120;
           await _channel.invokeMethod('tapDot', {'dot': dotNum});
