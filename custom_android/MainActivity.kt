@@ -96,8 +96,8 @@ class MainActivity : FlutterActivity() {
                 "executePathGesture" -> {
                     if (service == null) result.error("NO_SERVICE", "Off", null)
                     else {
-                        val rawPoints = call.argument<List<List<num>>>("points") ?: emptyList()
-                        val duration = (call.argument<num>("duration") ?: 350).toLong()
+                        val rawPoints = call.argument<List<List<Number>>>("points") ?: emptyList()
+                        val duration = (call.argument<Number>("duration") ?: 350).toLong()
                         val points = rawPoints.map { Pair(it[0].toFloat(), it[1].toFloat()) }
                         service.executePathGesture(points, duration) { ok -> runOnUiThread { result.success(ok) } }
                     }
@@ -106,8 +106,8 @@ class MainActivity : FlutterActivity() {
                 "drawStrokes" -> {
                     if (service == null) result.error("NO_SERVICE", "Off", null)
                     else {
-                        val rawStrokes = call.argument<List<List<List<num>>>>("strokes") ?: emptyList()
-                        val dur = (call.argument<num>("duration") ?: 300).toLong()
+                        val rawStrokes = call.argument<List<List<List<Number>>>>("strokes") ?: emptyList()
+                        val dur = (call.argument<Number>("duration") ?: 300).toLong()
                         val strokes = rawStrokes.map { st -> st.map { pt -> Pair(pt[0].toFloat(), pt[1].toFloat()) } }
                         service.executeMultiStrokeDrawing(strokes, dur) { ok -> runOnUiThread { result.success(ok) } }
                     }
@@ -116,8 +116,8 @@ class MainActivity : FlutterActivity() {
                 "pinch" -> {
                     if (service == null) result.error("NO_SERVICE", "Off", null)
                     else {
-                        val cx = (call.argument<num>("x") ?: 540).toFloat()
-                        val cy = (call.argument<num>("y") ?: 1200).toFloat()
+                        val cx = (call.argument<Number>("x") ?: 540).toFloat()
+                        val cy = (call.argument<Number>("y") ?: 1200).toFloat()
                         val zoomIn = call.argument<Boolean>("zoomIn") ?: true
                         service.executePinchGesture(cx, cy, zoomIn) { ok -> runOnUiThread { result.success(ok) } }
                     }
@@ -126,7 +126,7 @@ class MainActivity : FlutterActivity() {
                 "tapDot" -> {
                     if (service == null) result.error("NO_SERVICE", "Off", null)
                     else {
-                        val pt = service.dotToCoordinates((call.argument<num>("dot") ?: 120).toInt())
+                        val pt = service.dotToCoordinates((call.argument<Number>("dot") ?: 120).toInt())
                         service.executePathGesture(listOf(pt), 90) { ok -> runOnUiThread { result.success(ok) } }
                     }
                 }
