@@ -1,7 +1,8 @@
-name: Build Ji APK
+name: Ji Agent Clean Build
+
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -17,8 +18,8 @@ jobs:
         with:
           channel: 'stable'
       - name: Generate Base Android Project
-        run: flutter create --org com.example --project-name ji_agent --platforms=android .
-      - name: Apply Custom Ji Kotlin, Manifest & SDK Configs
+        run: flutter create --org com.example --project-name ji_agent --platforms android .
+      - name: Apply Custom Ji Kotlin, Manifest & SDK Config
         run: |
           mkdir -p android/app/src/main/kotlin/com/example/ji_agent
           mkdir -p android/app/src/main/res/xml
@@ -29,16 +30,16 @@ jobs:
           cp -f custom_android/strings.xml android/app/src/main/res/values/
           cp -f custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           if [ -f "android/app/build.gradle.kts" ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle.kts
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' android/app/build.gradle.kts
-            sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/g' android/app/build.gradle.kts
+            sed -i 's/compileSdk = .*/compileSdk = 36/g' android/app/build.gradle.kts
+            sed -i 's/minSdk = .*/minSdk = 24/g' android/app/build.gradle.kts
+            sed -i 's/targetSdk = .*/targetSdk = 36/g' android/app/build.gradle.kts
           elif [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle
-            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' android/app/build.gradle
-            sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' android/app/build.gradle
+            sed -i 's/compileSdkVersion .*/compileSdkVersion 36/g' android/app/build.gradle
+            sed -i 's/minSdkVersion .*/minSdkVersion 24/g' android/app/build.gradle
+            sed -i 's/targetSdkVersion .*/targetSdkVersion 36/g' android/app/build.gradle
           fi
       - run: flutter pub get
-      - run: python3 -c 'import glob, re; for p in glob.glob("android/app/build.gradle*"): t=open(p).read(); t=re.sub(r"compileSdk\s*=\s*[^\n]+", "compileSdk = 36", t); t=re.sub(r"compileSdkVersion\s+[^\n]+", "compileSdkVersion 36", t); t=re.sub(r"minSdk\s*=\s*[^\n]+", "minSdk = 24", t); t=re.sub(r"minSdkVersion\s+[^\n]+", "minSdkVersion 24", t); t=re.sub(r"targetSdk\s*=\s*[^\n]+", "targetSdk = 36", t); t=re.sub(r"targetSdkVersion\s+[^\n]+", "targetSdkVersion 36", t); open(p,"w").write(t)' && flutter build apk --release
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: Ji-Agent-APK
