@@ -72,12 +72,18 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   }
 
   Future<void> _initAll() async {
-    await Permission.microphone.request();
-    await Permission.notification.request();
-    await _tts.setLanguage('hi-IN');
-    _tts.setStartHandler(() => setState(() => _isSpeaking = true));
-    _tts.setCompletionHandler(() => setState(() => _isSpeaking = false));
-    await _stt.initialize();
+    try {
+      await Permission.microphone.request();
+      await Permission.notification.request();
+      await _tts.setLanguage('hi-IN');
+      _tts.setStartHandler(() {
+        if (mounted) setState(() => _isSpeaking = true);
+      });
+      _tts.setCompletionHandler(() {
+        if (mounted) setState(() => _isSpeaking = false);
+      });
+      await _stt.initialize();
+    } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
     _apiKeyController.text = prefs.getString('nv_api_key') ?? '';
@@ -97,8 +103,9 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
 
   void _addLog(String msg) {
     if (!mounted) return;
+    final ts = DateTime.now().toIso8601String().substring(11, 19);
     setState(() {
-      _logs.insert(0, '[${DateTime.now().toIso8601String().substring(11, 19)}] $msg');
+      _logs.insert(0, '[$ts] $msg');
       if (_logs.length > 80) _logs.removeLast();
     });
   }
@@ -146,7 +153,9 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     }
 
     await _saveCheckpoint();
-    await _channel.invokeMethod('startKeepAlive', {'status': 'Working: $goal'});
+    try {
+      await _channel.invokeMethod('startKeepAlive', {'status': 'Working: $goal'});
+    } catch (_) {}
 
     setState(() {
       _isRunning = true;
@@ -164,14 +173,16 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     while (_isRunning) {
       _stepCount++;
       await _saveCheckpoint();
-      await _channel.invokeMethod('startKeepAlive', {'status': 'Step $_stepCount: $goal'});
+      try {
+        await _channel.invokeMethod('startKeepAlive', {'status': 'Step $_stepCount: $goal'});
+      } catch (_) {}
 
       String screenJson = '[]';
       try {
         screenJson = await _channel.invokeMethod<String>('getScreenElements') ?? '[]';
       } catch (_) {}
 
-      final systemPrompt = '''You are Ji, an autonomous Android AI agent operating a 10x24 screen dot grid (dots 1..240).
+      const systemPrompt = '''You are Ji, an autonomous Android AI agent operating a 10x24 screen dot grid (dots 1..240).
 Respond ONLY with a valid JSON object (no markdown):
 {"thought":"short reason","action":"tap_dot|input_text|enter|swipe|back|home|launch_app|bridge_cmd|wait|done","dot":120,"text":"","direction":"up","package":"","speak":""}
 Rules:
@@ -224,7 +235,7 @@ Rules:
           await Future.delayed(const Duration(seconds: 10));
           continue;
         } else {
-          _addLog('API Error ${resp.statusCode}: ${resp.body}');
+          _addLog('API Error ${resp.statusCode}');
           await Future.delayed(const Duration(seconds: 8));
           continue;
         }
@@ -284,14 +295,17 @@ Rules:
             body: jsonEncode({'cmd': cmd}),
           )
           .timeout(const Duration(seconds: 30));
-      _addLog('Bridge [${r.statusCode}]: ${r.body.substring(0, min(120, r.body.length))}');
+      final preview = r.body.runes.take(100).map((c) => String.fromCharCode(c)).join();
+      _addLog('Bridge [${r.statusCode}]: $preview');
     } catch (e) {
       _addLog('Bridge offline: $e');
     }
   }
 
   Future<void> _stopAutonomousLoop() async {
-    await _channel.invokeMethod('stopKeepAlive');
+    try {
+      await _channel.invokeMethod('stopKeepAlive');
+    } catch (_) {}
     if (mounted) {
       setState(() {
         _isRunning = false;
@@ -455,7 +469,7 @@ Rules:
                     decoration: BoxDecoration(
                       color: const Color(0xFF0D1122),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFF00D4FF).withOpacity(0.3)),
+                      border: Border.all(color: const Color(0xFF00D4FF).withValues(alpha: 0.3)),
                     ),
                     child: ListView.builder(
                       itemCount: _logs.length,
@@ -501,11 +515,10 @@ class JiFacePainter extends CustomPainter {
       ..color = const Color(0xFFFF1E56)
       ..style = PaintingStyle.fill;
 
-    // Aura smoke rings
     for (int i = 0; i < 3; i++) {
       final t = (progress + i * 0.33) % 1.0;
       final smokePaint = Paint()
-        ..color = (isRunning ? const Color(0xFFFF1E56) : const Color(0xFF00D4FF)).withOpacity((1 - t) * 0.28)
+        ..color = (isRunning ? const Color(0xFFFF1E56) : const Color(0xFF00D4FF)).withValues(alpha: (1 - t) * 0.28)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2;
       canvas.drawCircle(Offset(cx, cy), 45 + t * 42, smokePaint);
@@ -513,7 +526,6 @@ class JiFacePainter extends CustomPainter {
 
     canvas.drawCircle(Offset(cx, cy), 56, cyan);
 
-    // Glowing Eyes
     final eyePaint = isRunning ? crimson : (Paint()..color = const Color(0xFF00D4FF));
     final blink = (sin(progress * 2 * pi) > 0.96) ? 2.0 : 9.0;
     canvas.drawRRect(
@@ -525,7 +537,6 @@ class JiFacePainter extends CustomPainter {
       eyePaint,
     );
 
-    // Animated Mouth
     final mouthH = isSpeaking ? (6 + 10 * sin(progress * 12 * pi).abs()) : 4.0;
     canvas.drawRRect(
       RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(cx, cy + 20), width: 28, height: mouthH), const Radius.circular(4)),
@@ -540,7 +551,7 @@ class JiFacePainter extends CustomPainter {
 class DotGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xFFFF1E56).withOpacity(0.55);
+    final paint = Paint()..color = const Color(0xFFFF1E56).withValues(alpha: 0.55);
     for (int r = 0; r < 24; r++) {
       for (int c = 0; c < 10; c++) {
         final x = ((c + 0.5) / 10.0) * size.width;
