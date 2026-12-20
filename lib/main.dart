@@ -47,6 +47,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
   final TextEditingController _goalController = TextEditingController();
   final TextEditingController _apiKeyController = TextEditingController();
   final TextEditingController _bridgeUrlController = TextEditingController(text: 'http://127.0.0.1:8765');
+  final TextEditingController _baseUrlController = TextEditingController(text: 'https://integrate.api.nvidia.com/v1/chat/completions');
   final FlutterTts _tts = FlutterTts();
   final SpeechToText _stt = SpeechToText();
   http.Client _httpClient = http.Client();
@@ -90,6 +91,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     final prefs = await SharedPreferences.getInstance();
     _apiKeyController.text = prefs.getString('nv_api_key') ?? '';
     _bridgeUrlController.text = prefs.getString('bridge_url') ?? 'http://127.0.0.1:8765';
+    _baseUrlController.text = prefs.getString('nv_base_url') ?? 'https://integrate.api.nvidia.com/v1/chat/completions';
     _goalController.text = prefs.getString('saved_goal') ?? '';
     _stepCount = prefs.getInt('saved_step') ?? 0;
 
@@ -121,6 +123,7 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('nv_api_key', _apiKeyController.text.trim());
     await prefs.setString('bridge_url', _bridgeUrlController.text.trim());
+    await prefs.setString('nv_base_url', _baseUrlController.text.trim());
     await prefs.setString('saved_goal', _goalController.text.trim());
     await prefs.setInt('saved_step', _stepCount);
   }
@@ -167,6 +170,8 @@ class _JiHomeScreenState extends State<JiHomeScreen> with SingleTickerProviderSt
     }
 
     await _saveCheckpoint();
+    await _refreshServiceStatus();
+    if (!_serviceEnabled) _addLog('Warning: Accessibility Service OFF (UI tap/type disabled).');
     try {
       await _channel.invokeMethod('startKeepAlive', {'status': 'Working: $goal'});
     } catch (_) {}
@@ -223,7 +228,7 @@ Rules:
       try {
         final resp = await _httpClient
             .post(
-              Uri.parse('https://integrate.api.nvidia.com/v1/chat/completions'),
+              Uri.parse(_baseUrlController.text.trim().isEmpty ? 'https://integrate.api.nvidia.com/v1/chat/completions' : _baseUrlController.text.trim()),
               headers: {
                 'Authorization': 'Bearer $apiKey',
                 'Content-Type': 'application/json',
@@ -250,13 +255,17 @@ Rules:
           if (_history.length > 16) {
             _history.removeRange(0, 2);
           }
-        } else if (resp.statusCode == 429 || resp.statusCode >= 500) {
-          _addLog('API ${resp.statusCode} — switching model & waiting 10s...');
+        } else if (resp.statusCode == 410 || resp.statusCode == 404 || resp.statusCode == 429 || resp.statusCode >= 500) {
+          final snippet = resp.body.replaceAll('\n', ' ').trim();
+          final shortMsg = snippet.length > 120 ? snippet.substring(0, 120) : snippet;
+          _addLog('API ${resp.statusCode} (${models[modelIdx % models.length]}): $shortMsg');
           modelIdx++;
-          await Future.delayed(const Duration(seconds: 10));
+          await Future.delayed(Duration(seconds: resp.statusCode == 410 ? 3 : 10));
           continue;
         } else {
-          _addLog('API Error ${resp.statusCode}');
+          final snippet = resp.body.replaceAll('\n', ' ').trim();
+          final shortMsg = snippet.length > 120 ? snippet.substring(0, 120) : snippet;
+          _addLog('API Error ${resp.statusCode}: $shortMsg');
           await Future.delayed(const Duration(seconds: 8));
           continue;
         }
@@ -344,6 +353,7 @@ Rules:
     _goalController.dispose();
     _apiKeyController.dispose();
     _bridgeUrlController.dispose();
+    _baseUrlController.dispose();
     _httpClient.close();
     super.dispose();
   }
@@ -440,6 +450,14 @@ Rules:
                     controller: _bridgeUrlController,
                     decoration: const InputDecoration(
                       labelText: 'Local Termux Bridge URL',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _baseUrlController,
+                    decoration: const InputDecoration(
+                      labelText: 'Chat Completions Endpoint',
                       border: OutlineInputBorder(),
                     ),
                   ),
