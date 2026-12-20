@@ -38,7 +38,7 @@ jobs:
             sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' android/app/build.gradle
           fi
       - run: flutter pub get
-      - run: flutter build apk --release
+      - run: sed -i 's/minSdk.*/minSdk = 24/g' android/app/build.gradle.kts 2>/dev/null || true; sed -i 's/minSdkVersion.*/minSdkVersion 24/g' android/app/build.gradle 2>/dev/null || true; flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: Ji-Agent-APK
