@@ -149,7 +149,7 @@ class MainActivity : FlutterActivity() {
                     else result.success(service.performSystemAction(call.argument<String>("action") ?: "back"))
                 }
 
-                "smartType", "inputText" -> {
+                "smartType" -> {
                     if (service == null) result.error("NO_SERVICE", "Off", null)
                     else {
                         val txt = call.argument<String>("text") ?: ""
