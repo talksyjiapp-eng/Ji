@@ -38,7 +38,7 @@ jobs:
             sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 35/g' android/app/build.gradle
           fi
       - run: flutter pub get
-      - run: sed -i 's/minSdk.*/minSdk = 24/g' android/app/build.gradle.kts 2>/dev/null || true; sed -i 's/minSdkVersion.*/minSdkVersion 24/g' android/app/build.gradle 2>/dev/null || true; flutter build apk --release
+      - run: python3 -c 'import glob, re; for p in glob.glob("android/app/build.gradle*"): t=open(p).read(); t=re.sub(r"compileSdk\s*=\s*[^\n]+", "compileSdk = 36", t); t=re.sub(r"compileSdkVersion\s+[^\n]+", "compileSdkVersion 36", t); t=re.sub(r"minSdk\s*=\s*[^\n]+", "minSdk = 24", t); t=re.sub(r"minSdkVersion\s+[^\n]+", "minSdkVersion 24", t); t=re.sub(r"targetSdk\s*=\s*[^\n]+", "targetSdk = 36", t); t=re.sub(r"targetSdkVersion\s+[^\n]+", "targetSdkVersion 36", t); open(p,"w").write(t)' && flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: Ji-Agent-APK
