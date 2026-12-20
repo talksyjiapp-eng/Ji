@@ -551,7 +551,7 @@ class _JiHomeScreenState extends State<JiHomeScreen>
         final String userTextPrompt =
             'Boss Goal: $activeGoal\nCycle: $cycle | StuckCount: $stuckCount\nRecent Actions: $recentHistory\nLive Screen UI: $screenMapRaw';
 
-        final List> messages = [{'role': 'system', 'content': systemPrompt}];
+        final List<Map<String, dynamic>> messages = [{'role': 'system', 'content': systemPrompt}];
         if (useVision && base64Image != null) {
           messages.add({
             'role': 'user',
