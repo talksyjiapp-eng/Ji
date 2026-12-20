@@ -219,7 +219,7 @@ Rules:
         {'role': 'user', 'content': userPrompt},
       ];
 
-      Map<String, dynamic>? decision;
+      Map<String, dynamic> decision;
       try {
         final resp = await _httpClient
             .post(
@@ -266,7 +266,7 @@ Rules:
         continue;
       }
 
-      if (!_isRunning || decision == null) break;
+      if (!_isRunning) break;
 
       final action = (decision['action'] ?? 'wait').toString();
       final thought = (decision['thought'] ?? '').toString();

@@ -44,11 +44,20 @@ jobs:
             sed -i 's/minSdkVersion .*/minSdkVersion 24/g' android/app/build.gradle
             sed -i 's/targetSdkVersion .*/targetSdkVersion 36/g' android/app/build.gradle
           fi
-          if [ -f "android/build.gradle.kts" ]; then
-            python3 -c 'open("android/build.gradle.kts","a").write("\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        extensions.findByName(\"android\")?.let { ext ->\n            ext.javaClass.methods.firstOrNull { it.name == \"setCompileSdk\" && it.parameterCount == 1 }?.invoke(ext, 36)\n        }\n    }\n}\n")'
-          elif [ -f "android/build.gradle" ]; then
-            python3 -c 'open("android/build.gradle","a").write("\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        android {\n            compileSdkVersion 36\n        }\n    }\n}\n")'
-          fi
+          python3 -c 'import os; p_kts="android/build.gradle.kts"; p_gr="android/build.gradle"; open(p_kts,"a").write("
+subprojects {
+    plugins.withId("com.android.library") {
+        val ext = extensions.findByName("android")
+        ext?.javaClass?.methods?.firstOrNull { (it.name == "setCompileSdk" || it.name == "compileSdkVersion") && it.parameterCount == 1 }?.invoke(ext, 36)
+    }
+}
+") if os.path.exists(p_kts) else (open(p_gr,"a").write("
+subprojects {
+    plugins.withId("com.android.library") {
+        android { compileSdkVersion 36 }
+    }
+}
+") if os.path.exists(p_gr) else None)'
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --release --no-shrink

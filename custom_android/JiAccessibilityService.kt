@@ -65,20 +65,29 @@ class JiAccessibilityService : AccessibilityService() {
         return list
     }
 
+    private fun trySetOrPaste(target: AccessibilityNodeInfo, text: String, args: Bundle): Boolean {
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+        return try {
+            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cb.setPrimaryClip(ClipData.newPlainText("Ji", text))
+            target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun inputText(text: String): Boolean {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        for (root in getAllRoots()) {
-            val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findEditableNode(root)
-            if (target != null) {
-                if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
-                try {
-                    val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cb.setPrimaryClip(ClipData.newPlainText("Ji", text))
-                    if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
-                } catch (_: Exception) {}
-            }
+        val roots = getAllRoots()
+        for (root in roots) {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable && trySetOrPaste(focused, text, args)) return true
+        }
+        for (root in roots) {
+            val editable = findEditableNode(root)
+            if (editable != null && trySetOrPaste(editable, text, args)) return true
         }
         return false
     }
