@@ -18,9 +18,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             val svc = JiAccessibilityService.instance
             when (call.method) {
-                "isServiceEnabled" -> {
-                    result.success(svc != null)
-                }
+                "isServiceEnabled" -> result.success(svc != null)
                 "openAccessibilitySettings" -> {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     result.success(true)
@@ -33,10 +31,10 @@ class MainActivity : FlutterActivity() {
                                 data = Uri.parse("package:$packageName")
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                            startActivity(intent)
-                        }
+                             startActivity(intent)
+                       }
                     }
-                    result.success(true)
+                     result.success(true)
                 }
                 "startKeepAlive" -> {
                     val status = call.argument<String>("status") ?: "Ji Agent Running"
@@ -54,9 +52,7 @@ class MainActivity : FlutterActivity() {
                     stopService(Intent(this, AgentKeepAliveService::class.java))
                     result.success(true)
                 }
-                "getScreenElements" -> {
-                    result.success(svc?.dumpScreenElements() ?: "[]")
-                }
+                "getScreenElements" -> result.success(svc?.dumpScreenElements() ?: "[]")
                 "tapDot" -> {
                     val dot = (call.argument<Number>("dot")?.toInt() ?: 120).coerceIn(1, 240)
                     val metrics = resources.displayMetrics
@@ -68,7 +64,7 @@ class MainActivity : FlutterActivity() {
                     result.success(svc?.tapAt(x, y) ?: false)
                 }
                 "tapXY" -> {
-                    val x = call.argument<Number>("x")?.toFloat() ?: 0f
+                   val x = call.argument<Number>("x")?.toFloat() ?: 0f
                     val y = call.argument<Number>("y")?.toFloat() ?: 0f
                     result.success(svc?.tapAt(x, y) ?: false)
                 }
@@ -81,7 +77,7 @@ class MainActivity : FlutterActivity() {
                         "up" -> svc?.swipe(cx, h * 0.75f, cx, h * 0.25f) ?: false
                         "down" -> svc?.swipe(cx, h * 0.25f, cx, h * 0.75f) ?: false
                         "left" -> svc?.swipe(metrics.widthPixels * 0.85f, h * 0.5f, metrics.widthPixels * 0.15f, h * 0.5f) ?: false
-                        "right" -> svc?.swipe(metrics.widthPixels * 0.15f, h * 0.5f, metrics.widthPixels * 0.85f, h * 0.5f) ?: false
+                       "right" -> svc?.swipe(metrics.widthPixels * 0.15f, h * 0.5f, metrics.widthPixels * 0.85f, h * 0.5f) ?: false
                         else -> false
                     }
                     result.success(ok)
@@ -90,9 +86,7 @@ class MainActivity : FlutterActivity() {
                     val text = call.argument<String>("text") ?: ""
                     result.success(svc?.inputText(text) ?: false)
                 }
-                "pressEnter" -> {
-                    result.success(svc?.pressEnter() ?: false)
-                }
+                "pressEnter" -> result.success(svc?.pressEnter() ?: false)
                 "globalAction" -> {
                     val action = call.argument<String>("action") ?: "back"
                     val code = when (action) {
